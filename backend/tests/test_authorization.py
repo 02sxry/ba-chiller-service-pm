@@ -95,6 +95,56 @@ def test_admin_can_create_multiple_hospitals_in_sequence(db) -> None:
         app.dependency_overrides.clear()
 
 
+def test_plan_for_new_hospital_is_visible_in_slots(db) -> None:
+    admin = make_user(db, "admin-new-hospital-plan@example.com", Role.ADMIN)
+    client = client_for(db)
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        hospital = client.post(
+            "/api/v1/hospitals",
+            headers=headers,
+            json={"hospital_name": "โรงพยาบาลแผนใหม่"},
+        )
+        assert hospital.status_code == 201
+        equipment = client.post(
+            "/api/v1/equipment",
+            headers=headers,
+            json={
+                "hospital_id": hospital.json()["id"],
+                "equipment_name": "Chiller",
+                "serial_number": "NEW-001-CH",
+            },
+        )
+        assert equipment.status_code == 201
+        plan = client.post(
+            "/api/v1/plans/approve",
+            headers=headers,
+            json={
+                "equipment_id": equipment.json()["id"],
+                "plan_year": 2038,
+                "annual_frequency": 4,
+                "planning_mode": PlanningMode.AUTOMATIC.value,
+                "start_month": 2,
+            },
+        )
+        assert plan.status_code == 201
+
+        slots = client.get("/api/v1/slots", headers=headers)
+        assert slots.status_code == 200
+        new_equipment_slots = [
+            slot for slot in slots.json()
+            if slot["equipment_id"] == equipment.json()["id"]
+        ]
+        assert [(slot["plan_year"], slot["planned_month"]) for slot in new_equipment_slots] == [
+            (2038, 2),
+            (2038, 5),
+            (2038, 8),
+            (2038, 11),
+        ]
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_admin_me_accepts_internal_legacy_email(db) -> None:
     admin = User(
         username="admin",

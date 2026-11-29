@@ -268,6 +268,8 @@ export function DatabaseEntryPage() {
   );
   const [hospitalForm, setHospitalForm] = useState({ hospital_name: "" });
   const [savedHospital, setSavedHospital] = useState("");
+  const [savedEquipment, setSavedEquipment] = useState("");
+  const [savedPlanEquipmentId, setSavedPlanEquipmentId] = useState("");
   const hospitalNameInput = useRef<HTMLInputElement>(null);
   const [equipmentForm, setEquipmentForm] = useState({
     hospital_id: "",
@@ -335,7 +337,15 @@ export function DatabaseEntryPage() {
           room_location: equipmentForm.room_location || null,
         }),
       }),
-    onSuccess: () => {
+    onMutate: () => setSavedEquipment(""),
+    onSuccess: async (createdEquipment) => {
+      setSavedEquipment(equipmentDetailLabel(createdEquipment));
+      setSavedPlanEquipmentId("");
+      setPlanForm((current) => ({
+        ...current,
+        equipment_id: createdEquipment.id,
+      }));
+      setPlanPreview([]);
       setEquipmentForm({
         hospital_id: "",
         equipment_name: "",
@@ -343,7 +353,7 @@ export function DatabaseEntryPage() {
         serial_number: "",
         room_location: "",
       });
-      client.invalidateQueries({ queryKey: ["equipment"] });
+      await client.invalidateQueries({ queryKey: ["equipment"] });
     },
   });
   const updateEquipment = useMutation({
@@ -391,6 +401,7 @@ export function DatabaseEntryPage() {
           start_month: planForm.start_month,
         }),
       }),
+    onMutate: () => setSavedPlanEquipmentId(""),
     onSuccess: (data) => setPlanPreview(data.display_periods_th),
   });
   const createPlan = useMutation({
@@ -405,10 +416,13 @@ export function DatabaseEntryPage() {
           start_month: planForm.start_month,
         }),
       }),
-    onSuccess: () => {
+    onSuccess: async () => {
+      setSavedPlanEquipmentId(planForm.equipment_id);
       setPlanPreview([]);
-      client.invalidateQueries({ queryKey: ["slots"] });
-      client.invalidateQueries({ queryKey: ["dashboard"] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["slots"] }),
+        client.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
     },
   });
   const recalculatePlan = useMutation({
@@ -623,6 +637,11 @@ export function DatabaseEntryPage() {
               {(createEquipment.error || updateEquipment.error)?.message}
             </div>
           )}
+          {savedEquipment && !editingEquipment && (
+            <div className="success-note">
+              บันทึก {savedEquipment} แล้ว · ระบบเลือกอุปกรณ์นี้ในขั้นสร้างแผน PM ให้แล้ว
+            </div>
+          )}
           <button
             className="primary"
             disabled={createEquipment.isPending || updateEquipment.isPending}
@@ -741,7 +760,7 @@ export function DatabaseEntryPage() {
             type="submit"
             disabled={previewPlan.isPending}
           >
-            คำนวณแผน
+            ดูตัวอย่างรอบ (ยังไม่บันทึก)
           </button>
           {planPreview.length > 0 && (
             <>
@@ -750,13 +769,16 @@ export function DatabaseEntryPage() {
                   <span key={month}>{month}</span>
                 ))}
               </div>
+              <div className="scope-note">
+                ตัวอย่างนี้ยังไม่ถูกบันทึก กรุณากดปุ่มสีเขียวด้านล่างเพื่อสร้างรอบ PM จริง
+              </div>
               <button
                 className="primary"
                 type="button"
                 disabled={createPlan.isPending}
                 onClick={() => createPlan.mutate()}
               >
-                ยืนยันและสร้างรอบ PM
+                บันทึกแผนและสร้าง {planPreview.length} รอบ PM
               </button>
               <button
                 className="secondary"
@@ -777,8 +799,10 @@ export function DatabaseEntryPage() {
               {(createPlan.error || recalculatePlan.error)?.message}
             </div>
           )}
-          {createPlan.isSuccess && (
-            <div className="success-note">สร้างแผน PM และรอบ PM แล้ว</div>
+          {createPlan.isSuccess && savedPlanEquipmentId === planForm.equipment_id && (
+            <div className="success-note">
+              สร้างแผน PM และรอบ PM แล้ว · <a href="/slots">เปิดหน้ารอบ PM</a>
+            </div>
           )}
           {recalculatePlan.isSuccess && (
             <div className="success-note">คำนวณรอบของแผนเดิมใหม่แล้ว</div>
@@ -906,14 +930,17 @@ export function SlotsPage() {
   const slots = useQuery({
     queryKey: ["slots"],
     queryFn: () => api<Slot[]>("/slots"),
+    refetchOnMount: "always",
   });
   const equipment = useQuery({
     queryKey: ["equipment"],
     queryFn: () => api<Equipment[]>("/equipment"),
+    refetchOnMount: "always",
   });
   const hospitals = useQuery({
     queryKey: ["hospitals", "all"],
     queryFn: () => api<Hospital[]>("/hospitals"),
+    refetchOnMount: "always",
   });
   const [equipmentId, setEquipmentId] = useState("");
   const [hospitalId, setHospitalId] = useState("");
@@ -974,7 +1001,26 @@ export function SlotsPage() {
           <h1>รอบ PM</h1>
           <p>รอบที่สร้างจาก PM Plan และเชื่อมต่อกับอุปกรณ์จริง</p>
         </div>
+        <div className="heading-actions">
+          <button
+            className="secondary"
+            type="button"
+            disabled={slots.isFetching || equipment.isFetching || hospitals.isFetching}
+            onClick={() => {
+              void slots.refetch();
+              void equipment.refetch();
+              void hospitals.refetch();
+            }}
+          >
+            <RefreshCcw size={16} /> อัปเดตรายการ
+          </button>
+        </div>
       </section>
+      {(slots.error || equipment.error || hospitals.error) && (
+        <div className="login-error" role="alert">
+          {(slots.error || equipment.error || hospitals.error)?.message}
+        </div>
+      )}
       <section className="panel">
         <div className="heading-actions filter-row">
           <label>
@@ -1064,7 +1110,7 @@ export function SlotsPage() {
                   <strong>{item?.equipment_name ?? "ไม่พบอุปกรณ์"}</strong>
                   <small>
                     {item
-                      ? `${hospitalById.get(item.hospital_id)?.hospital_name ?? ""}${item.model ? ` · รุ่น ${item.model}` : ""}`
+                      ? `${hospitalById.get(item.hospital_id)?.hospital_name ?? ""}${item.model ? ` · รุ่น ${item.model}` : ""}${item.serial_number ? ` · เลขเครื่อง ${item.serial_number}` : ""}${item.room_location ? ` · สถานที่ ${item.room_location}` : ""}`
                       : ""}{" "}
                     · ปี {slot.plan_year + 543} · เดือน {slot.planned_month}
                   </small>

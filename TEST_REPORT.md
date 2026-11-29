@@ -179,3 +179,11 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - `ruff check app tests alembic --exclude alembic/versions`, Python compile และ Frontend production build ผ่าน
 - SQL Server integration test ยังรันไม่ได้ใน execution host เพราะไม่มี Microsoft ODBC Driver 18; เพิ่ม test ไว้ให้รันซ้ำบนเครื่อง SQLEXPRESS ของผู้ใช้
 
+## ตรวจแผน PM ของโรงพยาบาลใหม่ — 29 พฤศจิกายน 2026
+
+- เพิ่ม regression test ครบเส้นทางสร้างโรงพยาบาล อุปกรณ์ แผน และตรวจว่า `/slots` คืนรอบของอุปกรณ์ใหม่ครบ
+- หน้า Admin เลือกอุปกรณ์ที่เพิ่งบันทึกให้ขั้นสร้างแผน PM โดยอัตโนมัติ
+- เปลี่ยนข้อความปุ่ม Preview ให้ระบุว่ายังไม่บันทึก และแสดงคำเตือนให้กดปุ่มสร้างรอบ PM จริง
+- หลังบันทึกแผนสำเร็จมีลิงก์เปิดหน้ารอบ PM; หน้ารอบ PM บังคับโหลดข้อมูลใหม่เมื่อเปิดและมีปุ่มอัปเดตรายการ
+- Python compile, Ruff และ Frontend production build ผ่าน; SQL Server integration test รอรันบนเครื่องที่มี ODBC Driver 18
+
