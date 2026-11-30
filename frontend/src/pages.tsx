@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, CalendarCheck2, CircleCheckBig, Clock3, Layers3, RefreshCcw, Wrench } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { api, type Metrics } from './lib/api'
 import { getBangkokDate } from './lib/date'
 
@@ -11,6 +11,19 @@ function MetricCard({ title, value, note, tone, icon: Icon }: { title: string; v
       <strong>{value.toLocaleString('th-TH')}</strong>
       <small>{note}</small>
     </article>
+  )
+}
+
+function RecordCount({ total, visible, label = 'รายการ', fetching = false }: { total?: number; visible?: number; label?: string; fetching?: boolean }) {
+  if (total === undefined) return <span className="count-badge loading">กำลังโหลด…</span>
+  const filtered = visible !== undefined && visible !== total
+  return (
+    <span className={`count-badge${fetching ? ' loading' : ''}`} aria-live="polite">
+      {filtered
+        ? `แสดง ${visible.toLocaleString('th-TH')} จาก ${total.toLocaleString('th-TH')} ${label}`
+        : `ทั้งหมด ${total.toLocaleString('th-TH')} ${label}`}
+      {fetching ? ' · กำลังอัปเดต…' : ''}
+    </span>
   )
 }
 
@@ -114,7 +127,7 @@ export function HospitalsPage() {
   return <>
     <section className="page-heading"><div><p className="eyebrow">MASTER DATA</p><h1>โรงพยาบาล</h1><p>ระบบสร้างรหัสภายในอัตโนมัติ และใช้ aliases เพื่อจับคู่ชื่อจากตารางช่าง</p></div></section>
     <section className="workspace-grid">
-      <article className="panel"><div className="panel-header"><h2>รายการโรงพยาบาล</h2><span className="count-badge">{query.data?.length ?? 0}</span></div>
+      <article className="panel"><div className="panel-header"><h2>รายการโรงพยาบาล</h2><RecordCount total={query.data?.length} label="โรงพยาบาล" fetching={query.isFetching} /></div>
         <div className="data-list">{query.data?.map((hospital) => <div key={hospital.id}><p><strong>{hospital.hospital_name}</strong><small>รหัสภายใน {hospital.hospital_code}</small></p><i className={hospital.active ? 'active-state' : ''}>{hospital.active ? 'ใช้งาน' : 'ปิด'}</i></div>)}</div>
       </article>
       <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}>
@@ -137,7 +150,7 @@ export function PlannerPage() {
   const [frequency, setFrequency] = useState(4)
   const [startMonth, setStartMonth] = useState(() => getBangkokDate().month)
   const [year, setYear] = useState(() => getBangkokDate().year)
-  const activeHospitalIds = new Set(hospitals.data?.map((hospital) => hospital.id))
+  const activeHospitalIds = useMemo(() => new Set(hospitals.data?.map((hospital) => hospital.id)), [hospitals.data])
   const preview = useQuery({
     queryKey: ['plan-preview', year, frequency, startMonth],
     queryFn: () => api<{ display_periods_th: string[] }>('/plans/preview', {
@@ -186,7 +199,7 @@ export function PlannerPage() {
         {recalculate.isSuccess && <div className="success-note">คำนวณรอบของแผนเดิมใหม่แล้ว</div>}
         {(approve.error || recalculate.error) && <div className="login-error">{(approve.error || recalculate.error)?.message}</div>}
       </form>
-      <article className="panel preview-panel"><span className="panel-kicker">PLAN PREVIEW</span><h2>รอบที่เสนอ</h2>{preview.isFetching ? <p>กำลังคำนวณรอบ…</p> : preview.data ? <div className="month-grid">{preview.data.display_periods_th.map((period) => <span key={period}>{period}</span>)}</div> : <p>ไม่สามารถคำนวณ Preview ได้</p>}{preview.error && <div className="login-error">{preview.error.message}</div>}<div className="scope-note">ระบบคำนวณใหม่อัตโนมัติเมื่อเปลี่ยนปี จำนวนครั้ง หรือเดือนเริ่มต้น และแสดงปีให้ชัดเจนเมื่อรอบข้ามปี</div></article>
+      <article className="panel preview-panel"><span className="panel-kicker">PLAN PREVIEW</span><div className="panel-header"><h2>รอบที่เสนอ</h2><RecordCount total={preview.data?.display_periods_th.length} label="รอบ" fetching={preview.isFetching} /></div>{preview.isFetching ? <p>กำลังคำนวณรอบ…</p> : preview.data ? <div className="month-grid">{preview.data.display_periods_th.map((period) => <span key={period}>{period}</span>)}</div> : <p>ไม่สามารถคำนวณ Preview ได้</p>}{preview.error && <div className="login-error">{preview.error.message}</div>}<div className="scope-note">ระบบคำนวณใหม่อัตโนมัติเมื่อเปลี่ยนปี จำนวนครั้ง หรือเดือนเริ่มต้น และแสดงปีให้ชัดเจนเมื่อรอบข้ามปี</div></article>
     </section>
   </>
 }
@@ -211,14 +224,18 @@ export function EquipmentPage() {
       client.invalidateQueries({ queryKey: ['appointments'] })
     },
   })
-  const hospitalNames = new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name]))
-  const activeHospitalIds = new Set(hospitals.data?.map((hospital) => hospital.id))
+  const hospitalNames = useMemo(() => new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name])), [hospitals.data])
+  const activeHospitalIds = useMemo(() => new Set(hospitals.data?.map((hospital) => hospital.id)), [hospitals.data])
+  const activeEquipment = useMemo(
+    () => equipment.data?.filter((item) => item.active && activeHospitalIds.has(item.hospital_id)) ?? [],
+    [equipment.data, activeHospitalIds],
+  )
   return <>
     <section className="page-heading"><div><p className="eyebrow">MASTER DATA</p><h1>ฐานข้อมูลอุปกรณ์</h1><p>ระบบสร้างรหัสภายในให้อัตโนมัติ ผู้ใช้ไม่ต้องกรอกรหัส · อุปกรณ์ที่เก็บแล้วจะอยู่ใน Archive และจะปิดแผน PM ที่ยังใช้งานอยู่ตามไปด้วย</p></div></section>
     <section className="workspace-grid">
       <article className="panel">
-        <div className="panel-header"><h2>รายการอุปกรณ์</h2><span className="count-badge">{equipment.data?.filter((item) => item.active && activeHospitalIds.has(item.hospital_id)).length ?? 0}</span></div>
-        <div className="data-list">{equipment.data?.filter((item) => item.active && activeHospitalIds.has(item.hospital_id)).map((item) => <div key={item.id}><p><strong>{item.equipment_name}</strong><small>{hospitalNames.get(item.hospital_id) ?? 'ไม่พบโรงพยาบาล'}{item.model ? ` · รุ่น ${item.model}` : ''}{item.serial_number ? ` · เลขเครื่อง ${item.serial_number}` : ''}{item.room_location ? ` · สถานที่ ${item.room_location}` : ''}</small></p><i className="active-state">ใช้งาน</i>{me.data?.role === 'ADMIN' && <button className="text-button" type="button" onClick={() => window.confirm(`เก็บ ${item.equipment_name} เข้า Archive ใช่หรือไม่`) && archive.mutate(item.id)}>เก็บเข้า Archive</button>}</div>)}</div>
+        <div className="panel-header"><h2>รายการอุปกรณ์</h2><RecordCount total={equipment.data ? activeEquipment.length : undefined} label="อุปกรณ์" fetching={equipment.isFetching} /></div>
+        <div className="data-list">{activeEquipment.map((item) => <div key={item.id}><p><strong>{item.equipment_name}</strong><small>{hospitalNames.get(item.hospital_id) ?? 'ไม่พบโรงพยาบาล'}{item.model ? ` · รุ่น ${item.model}` : ''}{item.serial_number ? ` · เลขเครื่อง ${item.serial_number}` : ''}{item.room_location ? ` · สถานที่ ${item.room_location}` : ''}</small></p><i className="active-state">ใช้งาน</i>{me.data?.role === 'ADMIN' && <button className="text-button" type="button" onClick={() => window.confirm(`เก็บ ${item.equipment_name} เข้า Archive ใช่หรือไม่`) && archive.mutate(item.id)}>เก็บเข้า Archive</button>}</div>)}</div>
       </article>
       <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}>
         <div><span className="panel-kicker">ADD EQUIPMENT</span><h2>เพิ่มอุปกรณ์</h2></div>
@@ -242,11 +259,11 @@ export function EquipmentArchivePage() {
     mutationFn: (id: string) => api<Equipment>(`/equipment/${id}/permanent`, { method: 'DELETE' }),
     onSuccess: () => { client.invalidateQueries({ queryKey: ['equipment-archive'] }); client.invalidateQueries({ queryKey: ['equipment'] }) },
   })
-  const hospitalNames = new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name]))
+  const hospitalNames = useMemo(() => new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name])), [hospitals.data])
   return <>
     <section className="page-heading"><div><p className="eyebrow">EQUIPMENT ARCHIVE</p><h1>Archive อุปกรณ์</h1><p>อุปกรณ์ที่เก็บจากหน้าฐานข้อมูลอุปกรณ์ การลบถาวรทำได้เฉพาะหน้านี้และเฉพาะ Admin ถ้ามีนัดหมายอยู่ ระบบจะให้เก็บประวัติไว้</p></div></section>
     <article className="panel">
-      <div className="panel-header"><h2>รายการใน Archive</h2><span className="count-badge">{archived.data?.length ?? 0}</span></div>
+      <div className="panel-header"><h2>รายการใน Archive</h2><RecordCount total={archived.data?.length} label="อุปกรณ์" fetching={archived.isFetching} /></div>
       {remove.error && <div className="login-error">{remove.error.message}</div>}
       <div className="data-list">{archived.data?.map((item) => <div key={item.id}><p><strong>{item.equipment_name}</strong><small>{item.equipment_code} · {hospitalNames.get(item.hospital_id) ?? 'ไม่พบโรงพยาบาล'}{item.model ? ` · รุ่น ${item.model}` : ''}{item.serial_number ? ` · เลขเครื่อง ${item.serial_number}` : ''}</small></p><i>Archived</i><button className="text-button" type="button" onClick={() => window.confirm(`ลบ ${item.equipment_name} ถาวรใช่หรือไม่\n\nแผน PM ที่ปิดแล้วจะถูกลบด้วย และการลบนี้ย้อนกลับไม่ได้`) && remove.mutate(item.id)}>ลบถาวร</button></div>)}{archived.data?.length === 0 && <div className="empty-state">ยังไม่มีอุปกรณ์ใน Archive</div>}</div>
     </article>
@@ -263,8 +280,20 @@ export function DatabaseEntryPage() {
     queryKey: ["equipment"],
     queryFn: () => api<Equipment[]>("/equipment"),
   });
-  const activeHospitalIds = new Set(
-    hospitals.data?.map((hospital) => hospital.id),
+  const activeHospitalIds = useMemo(
+    () => new Set(hospitals.data?.map((hospital) => hospital.id)),
+    [hospitals.data],
+  );
+  const hospitalById = useMemo(
+    () => new Map(hospitals.data?.map((hospital) => [hospital.id, hospital])),
+    [hospitals.data],
+  );
+  const activeEquipment = useMemo(
+    () =>
+      equipment.data?.filter(
+        (item) => item.active && activeHospitalIds.has(item.hospital_id),
+      ) ?? [],
+    [equipment.data, activeHospitalIds],
   );
   const [hospitalForm, setHospitalForm] = useState({ hospital_name: "" });
   const [savedHospital, setSavedHospital] = useState("");
@@ -697,9 +726,7 @@ export function DatabaseEntryPage() {
                   <option value={item.id} key={item.id}>
                     {equipmentPlanLabel(
                       item,
-                      hospitals.data?.find(
-                        (hospital) => hospital.id === item.hospital_id,
-                      )?.hospital_name,
+                      hospitalById.get(item.hospital_id)?.hospital_name,
                     )}
                   </option>
                 ))}
@@ -813,7 +840,7 @@ export function DatabaseEntryPage() {
         <article className="panel">
           <div className="panel-header">
             <h2>โรงพยาบาลที่มีอยู่</h2>
-            <span className="count-badge">{hospitals.data?.length ?? 0}</span>
+            <RecordCount total={hospitals.data?.length} label="โรงพยาบาล" fetching={hospitals.isFetching} />
           </div>
           <div className="data-list">
             {hospitals.data?.map((hospital) => (
@@ -850,27 +877,15 @@ export function DatabaseEntryPage() {
         <article className="panel">
           <div className="panel-header">
             <h2>อุปกรณ์ที่มีอยู่</h2>
-            <span className="count-badge">
-              {equipment.data?.filter(
-                (item) =>
-                  item.active && activeHospitalIds.has(item.hospital_id),
-              ).length ?? 0}
-            </span>
+            <RecordCount total={equipment.data ? activeEquipment.length : undefined} label="อุปกรณ์" fetching={equipment.isFetching} />
           </div>
           <div className="data-list">
-            {equipment.data
-              ?.filter(
-                (item) =>
-                  item.active && activeHospitalIds.has(item.hospital_id),
-              )
-              .map((item) => (
+            {activeEquipment.map((item) => (
                 <div key={item.id}>
                   <p>
                     <strong>{item.equipment_name}</strong>
                     <small>
-                      {hospitals.data?.find(
-                        (hospital) => hospital.id === item.hospital_id,
-                      )?.hospital_name || "ไม่พบโรงพยาบาล"}
+                      {hospitalById.get(item.hospital_id)?.hospital_name || "ไม่พบโรงพยาบาล"}
                       {item.model ? ` · รุ่น ${item.model}` : ""}
                       {item.serial_number
                         ? ` · เลขเครื่อง ${item.serial_number}`
@@ -961,16 +976,24 @@ export function SlotsPage() {
     "พฤศจิกายน",
     "ธันวาคม",
   ];
-  const equipmentById = new Map(equipment.data?.map((item) => [item.id, item]));
-  const hospitalById = new Map(hospitals.data?.map((item) => [item.id, item]));
-  const activeHospitalIds = new Set(
-    hospitals.data?.filter((item) => item.active).map((item) => item.id),
+  const equipmentById = useMemo(
+    () => new Map(equipment.data?.map((item) => [item.id, item])),
+    [equipment.data],
   );
-  const years = [
-    ...new Set(slots.data?.map((slot) => slot.plan_year) ?? []),
-  ].sort((a, b) => a - b);
-  const visible =
-    slots.data?.filter((slot) => {
+  const hospitalById = useMemo(
+    () => new Map(hospitals.data?.map((item) => [item.id, item])),
+    [hospitals.data],
+  );
+  const activeHospitalIds = useMemo(
+    () => new Set(hospitals.data?.filter((item) => item.active).map((item) => item.id)),
+    [hospitals.data],
+  );
+  const years = useMemo(
+    () => [...new Set(slots.data?.map((slot) => slot.plan_year) ?? [])].sort((a, b) => a - b),
+    [slots.data],
+  );
+  const visible = useMemo(
+    () => slots.data?.filter((slot) => {
       const item = equipmentById.get(slot.equipment_id);
       return (
         (!equipmentId || slot.equipment_id === equipmentId) &&
@@ -979,9 +1002,11 @@ export function SlotsPage() {
         (!year || slot.plan_year === Number(year)) &&
         (!month || slot.planned_month === Number(month))
       );
-    }) ?? [];
-  const models = [
-    ...new Set(
+    }) ?? [],
+    [slots.data, equipmentById, equipmentId, hospitalId, model, year, month],
+  );
+  const models = useMemo(
+    () => [...new Set(
       equipment.data
         ?.filter(
           (item) =>
@@ -991,8 +1016,9 @@ export function SlotsPage() {
         )
         .map((item) => item.model)
         .filter((item): item is string => Boolean(item)) ?? [],
-    ),
-  ].sort();
+    )].sort(),
+    [equipment.data, activeHospitalIds, hospitalId],
+  );
   return (
     <>
       <section className="page-heading">
@@ -1022,6 +1048,10 @@ export function SlotsPage() {
         </div>
       )}
       <section className="panel">
+        <div className="panel-header">
+          <h2>รายการรอบ PM</h2>
+          <RecordCount total={slots.data?.length} visible={visible.length} label="รอบ" fetching={slots.isFetching || equipment.isFetching || hospitals.isFetching} />
+        </div>
         <div className="heading-actions filter-row">
           <label>
             โรงพยาบาล
@@ -1177,17 +1207,20 @@ export function AppointmentsPage({
     queryKey: ["hospitals", "all"],
     queryFn: () => api<Hospital[]>("/hospitals"),
   });
-  const activeHospitalIds = new Set(
-    hospitals.data?.filter((item) => item.active).map((item) => item.id),
+  const activeHospitalIds = useMemo(
+    () => new Set(hospitals.data?.filter((item) => item.active).map((item) => item.id)),
+    [hospitals.data],
   );
   const [equipmentId, setEquipmentId] = useState("");
   const [hospitalId, setHospitalId] = useState("");
-  const visible =
-    query.data?.filter(
+  const visible = useMemo(
+    () => query.data?.filter(
       (item) =>
         (!equipmentId || item.equipment_id === equipmentId) &&
         (!hospitalId || item.hospital_id === hospitalId),
-    ) ?? [];
+    ) ?? [],
+    [query.data, equipmentId, hospitalId],
+  );
   return (
     <>
       <section className="page-heading">
@@ -1198,6 +1231,10 @@ export function AppointmentsPage({
         </div>
       </section>
       <article className="panel table-panel">
+        <div className="panel-header table-summary">
+          <h2>รายการนัดหมาย</h2>
+          <RecordCount total={query.data?.length} visible={visible.length} label="นัดหมาย" fetching={query.isFetching} />
+        </div>
         <div className="heading-actions filter-row">
           <label>
             โรงพยาบาล
@@ -1307,7 +1344,10 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   const equipment = useQuery({ queryKey: ['equipment'], queryFn: () => api<Equipment[]>('/equipment') })
   const slots = useQuery({ queryKey: ['slots'], queryFn: () => api<Slot[]>('/slots') })
   const appointments = useQuery({ queryKey: ['appointments', undefined], queryFn: () => api<AppointmentSummary[]>('/appointments') })
-  const occupiedSlots = new Set(appointments.data?.map((appointment) => appointment.pm_slot_id))
+  const occupiedSlots = useMemo(
+    () => new Set(appointments.data?.map((appointment) => appointment.pm_slot_id)),
+    [appointments.data],
+  )
   const availableSlots = slots.data?.filter((slot) => slot.equipment_id === equipmentId && !occupiedSlots.has(slot.id)) ?? []
   const selectedSlot = availableSlots.find((slot) => slot.id === slotId)
   const approve = useMutation({
@@ -1374,14 +1414,21 @@ export function ApprovalQueuePage() {
   const query = useQuery({ queryKey: ['intakes'], queryFn: () => api<Intake[]>('/intakes') })
   const [selection, setSelection] = useState<IntakeSelection | null>(null)
   const [saved, setSaved] = useState(false)
+  const intakeRows = useMemo(
+    () => query.data?.flatMap((intake) =>
+      (intake.parsed_data.items ?? [intake.parsed_data]).map((item, index) => ({ intake, item, index })),
+    ) ?? [],
+    [query.data],
+  )
   return <>
     <section className="page-heading"><div><p className="eyebrow">ADMIN APPROVAL</p><h1>ตารางจากช่างและคิวอนุมัติ</h1><p>ตรวจชื่อโรงพยาบาล อุปกรณ์ และวันที่ก่อนอนุมัตินัด</p></div></section>
     <section className={selection ? 'workspace-grid' : undefined}>
       <article className="panel">
+        <div className="panel-header"><h2>รายการจากช่าง</h2><RecordCount total={query.data ? intakeRows.length : undefined} label="รายการ" fetching={query.isFetching} /></div>
         {saved && <div className="success-note" role="status">สร้างนัดแล้ว · รอโรงพยาบาลยืนยัน</div>}
         {query.isError && <div className="login-error" role="alert">{query.error.message}</div>}
         <div className="data-list">
-          {query.data?.flatMap((intake) => (intake.parsed_data.items ?? [intake.parsed_data]).map((item, index) => {
+          {intakeRows.map(({ intake, item, index }) => {
             const label = [item.hospital_text, item.equipment_text, item.proposed_date].filter(Boolean).join(' · ')
             const canApprove = !item.appointment_id && ['PARSED', 'NEEDS_REVIEW', 'READY_FOR_APPROVAL'].includes(intake.state)
             return <div key={`${intake.id}:${index}`}>
@@ -1395,8 +1442,8 @@ export function ApprovalQueuePage() {
                 setSelection({ intakeId: intake.id, index, item })
               }}>ตรวจและสร้างนัด</button>}
             </div>
-          }))}
-          {query.data?.length === 0 && <div className="empty-state">ยังไม่มีตารางจากช่าง</div>}
+          })}
+          {intakeRows.length === 0 && <div className="empty-state">ยังไม่มีตารางจากช่าง</div>}
         </div>
       </article>
       {selection && <IntakeApprovalForm
@@ -1422,7 +1469,7 @@ export function GoogleSyncPage() {
     mutationFn: ({ id, kind }: { id: string; kind: 'run' | 'retry' }) => api<SyncEvent>(`/google-sync/events/${id}/${kind}`, { method: 'POST' }),
     onSuccess: () => client.invalidateQueries({ queryKey: ['sync-events'] }),
   })
-  return <><section className="page-heading"><div><p className="eyebrow">GOOGLE WORKSPACE</p><h1>Google Sheets Sync</h1><p>กรอกและแก้ไขข้อมูลผ่าน Dashboard แล้วระบบส่งข้อมูลไป Google Sheets เป็นรายงาน</p></div></section><section className="workspace-grid"><article className="panel"><div className="panel-header"><h2>Sync events</h2><span className="count-badge">{query.data?.length ?? 0}</span></div><div className="data-list">{query.data?.map((event) => <div key={event.id}><span className="code-chip">{event.direction}</span><p><strong>{event.entity_type}</strong><small>{event.last_error || `พยายาม ${event.attempts} ครั้ง`}</small></p><i className={event.status === 'APPLIED' ? 'active-state' : ''}>{event.status}</i>{event.direction === 'OUTBOUND' && event.status === 'PENDING' && <button className="text-button" onClick={() => action.mutate({ id: event.id, kind: 'run' })} disabled={action.isPending}>ส่งตอนนี้</button>}{event.direction === 'OUTBOUND' && ['FAILED', 'CONFLICT'].includes(event.status) && <button className="text-button" onClick={() => action.mutate({ id: event.id, kind: 'retry' })} disabled={action.isPending}>ลองใหม่</button>}</div>)}</div></article><article className="panel form-panel"><span className="panel-kicker">DASHBOARD FIRST</span><h2>การกรอกข้อมูล</h2><p>ไม่ต้องกรอกข้อมูลซ้ำใน Google Sheets ให้สร้างหรือแก้ไขโรงพยาบาล อุปกรณ์ และแผน PM จากเมนูใน Dashboard แล้วระบบจะส่งข้อมูลไปยังชีต View ตามรอบ sync</p><p>ชีต Input ใช้เป็นพื้นที่รับข้อมูลของระบบเท่านั้น ผู้ใช้ไม่ควรแก้ไขโดยตรง</p></article></section></>
+  return <><section className="page-heading"><div><p className="eyebrow">GOOGLE WORKSPACE</p><h1>Google Sheets Sync</h1><p>กรอกและแก้ไขข้อมูลผ่าน Dashboard แล้วระบบส่งข้อมูลไป Google Sheets เป็นรายงาน</p></div></section><section className="workspace-grid"><article className="panel"><div className="panel-header"><h2>Sync events</h2><RecordCount total={query.data?.length} label="เหตุการณ์" fetching={query.isFetching} /></div><div className="data-list">{query.data?.map((event) => <div key={event.id}><span className="code-chip">{event.direction}</span><p><strong>{event.entity_type}</strong><small>{event.last_error || `พยายาม ${event.attempts} ครั้ง`}</small></p><i className={event.status === 'APPLIED' ? 'active-state' : ''}>{event.status}</i>{event.direction === 'OUTBOUND' && event.status === 'PENDING' && <button className="text-button" onClick={() => action.mutate({ id: event.id, kind: 'run' })} disabled={action.isPending}>ส่งตอนนี้</button>}{event.direction === 'OUTBOUND' && ['FAILED', 'CONFLICT'].includes(event.status) && <button className="text-button" onClick={() => action.mutate({ id: event.id, kind: 'retry' })} disabled={action.isPending}>ลองใหม่</button>}</div>)}</div></article><article className="panel form-panel"><span className="panel-kicker">DASHBOARD FIRST</span><h2>การกรอกข้อมูล</h2><p>ไม่ต้องกรอกข้อมูลซ้ำใน Google Sheets ให้สร้างหรือแก้ไขโรงพยาบาล อุปกรณ์ และแผน PM จากเมนูใน Dashboard แล้วระบบจะส่งข้อมูลไปยังชีต View ตามรอบ sync</p><p>ชีต Input ใช้เป็นพื้นที่รับข้อมูลของระบบเท่านั้น ผู้ใช้ไม่ควรแก้ไขโดยตรง</p></article></section></>
 }
 
 type LineGroup = { id: string; line_group_id: string; group_type: string; hospital_id: string | null; active: boolean }
@@ -1432,8 +1479,8 @@ export function LineGroupsPage() {
   const groups = useQuery({ queryKey: ['line-groups'], queryFn: () => api<LineGroup[]>('/line-groups') })
   const [form, setForm] = useState({ line_group_id: '', group_type: 'HOSPITAL', hospital_id: '' })
   const create = useMutation({ mutationFn: () => api('/line-groups', { method: 'POST', body: JSON.stringify({ ...form, hospital_id: form.group_type === 'HOSPITAL' ? form.hospital_id : null }) }), onSuccess: () => { setForm({ line_group_id: '', group_type: 'HOSPITAL', hospital_id: '' }); client.invalidateQueries({ queryKey: ['line-groups'] }) } })
-  const hospitalNames = new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name]))
-  return <><section className="page-heading"><div><p className="eyebrow">AUTHORIZED DESTINATIONS</p><h1>LINE Group Management</h1><p>Group ID เป็นข้อมูลสิทธิ์ ห้ามอาศัยชื่อโรงพยาบาลจากข้อความแชต</p></div></section><section className="workspace-grid"><article className="panel"><div className="data-list">{groups.data?.map((group) => <div key={group.id}><span className="code-chip">{group.group_type}</span><p><strong>{group.line_group_id}</strong><small>{group.hospital_id ? hospitalNames.get(group.hospital_id) : 'กลุ่มภายในบริษัท'}</small></p><i className={group.active ? 'active-state' : ''}>{group.active ? 'อนุญาต' : 'ปิด'}</i></div>)}</div></article><form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}><label>ประเภทกลุ่ม<select value={form.group_type} onChange={(event) => setForm({ ...form, group_type: event.target.value, hospital_id: '' })}><option value="HOSPITAL">Hospital</option><option value="TECHNICIAN">Technician</option><option value="ADMIN">Admin</option></select></label><label>LINE group ID<input value={form.line_group_id} onChange={(event) => setForm({ ...form, line_group_id: event.target.value })} required /></label>{form.group_type === 'HOSPITAL' && <label>โรงพยาบาล<select value={form.hospital_id} onChange={(event) => setForm({ ...form, hospital_id: event.target.value })} required><option value="">เลือกโรงพยาบาล</option>{hospitals.data?.map((hospital) => <option value={hospital.id} key={hospital.id}>{hospital.hospital_name}</option>)}</select></label>}{create.error && <div className="login-error">{create.error.message}</div>}<button className="primary">ลงทะเบียนกลุ่ม</button></form></section></>
+  const hospitalNames = useMemo(() => new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name])), [hospitals.data])
+  return <><section className="page-heading"><div><p className="eyebrow">AUTHORIZED DESTINATIONS</p><h1>LINE Group Management</h1><p>Group ID เป็นข้อมูลสิทธิ์ ห้ามอาศัยชื่อโรงพยาบาลจากข้อความแชต</p></div></section><section className="workspace-grid"><article className="panel"><div className="panel-header"><h2>กลุ่มที่ลงทะเบียน</h2><RecordCount total={groups.data?.length} label="กลุ่ม" fetching={groups.isFetching} /></div><div className="data-list">{groups.data?.map((group) => <div key={group.id}><span className="code-chip">{group.group_type}</span><p><strong>{group.line_group_id}</strong><small>{group.hospital_id ? hospitalNames.get(group.hospital_id) : 'กลุ่มภายในบริษัท'}</small></p><i className={group.active ? 'active-state' : ''}>{group.active ? 'อนุญาต' : 'ปิด'}</i></div>)}</div></article><form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}><label>ประเภทกลุ่ม<select value={form.group_type} onChange={(event) => setForm({ ...form, group_type: event.target.value, hospital_id: '' })}><option value="HOSPITAL">Hospital</option><option value="TECHNICIAN">Technician</option><option value="ADMIN">Admin</option></select></label><label>LINE group ID<input value={form.line_group_id} onChange={(event) => setForm({ ...form, line_group_id: event.target.value })} required /></label>{form.group_type === 'HOSPITAL' && <label>โรงพยาบาล<select value={form.hospital_id} onChange={(event) => setForm({ ...form, hospital_id: event.target.value })} required><option value="">เลือกโรงพยาบาล</option>{hospitals.data?.map((hospital) => <option value={hospital.id} key={hospital.id}>{hospital.hospital_name}</option>)}</select></label>}{create.error && <div className="login-error">{create.error.message}</div>}<button className="primary" disabled={create.isPending}>{create.isPending ? 'กำลังบันทึก…' : 'ลงทะเบียนกลุ่ม'}</button></form></section></>
 }
 
 export function ReportsPage() {
@@ -1479,12 +1526,12 @@ export function UsersPage() {
     onSuccess: () => { resetForm(); client.invalidateQueries({ queryKey: ['users'] }) },
   })
   const resetForm = () => { setEditingUser(null); setForm({ username: '', display_name: '', password: '', role: 'VIEWER' }) }
-  return <><section className="page-heading"><div><p className="eyebrow">ACCESS CONTROL</p><h1>ผู้ใช้งานและสิทธิ์</h1><p>เฉพาะ Admin เท่านั้นที่สร้าง แก้ไขสิทธิ์ ปิดใช้งาน และลบบัญชีผู้ใช้ได้</p></div></section><section className="workspace-grid"><article className="panel"><div className="panel-header"><h2>ผู้ใช้งาน</h2><span className="count-badge">{users.data?.length ?? 0}</span></div><div className="data-list">{users.data?.map((user) => <div key={user.id}><p><strong>{user.username}</strong><small>{user.display_name}</small></p><i className={user.active ? 'active-state' : ''}>{user.active ? (user.role === 'ADMIN' ? 'Admin' : 'Viewer') : 'ปิดใช้งาน'}</i><button className="text-button" type="button" onClick={() => { setEditingUser(user); setForm({ username: user.username || '', display_name: user.display_name, password: '', role: user.role }) }}>แก้ไข</button>{user.id !== me.data?.id && user.active && <button className="text-button" type="button" onClick={() => window.confirm(`ปิดใช้งาน User ${user.username} ใช่หรือไม่`) && deactivate.mutate(user.id)}>ปิดใช้งาน</button>}{user.id !== me.data?.id && <button className="text-button" type="button" onClick={() => window.confirm(`ลบบัญชี User ${user.username} ถาวรใช่หรือไม่\n\nการลบนี้ย้อนกลับไม่ได้`) && removePermanently.mutate(user.id)}>ลบถาวร</button>}</div>)}</div></article><form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); editingUser ? update.mutate() : create.mutate() }}><h2>{editingUser ? 'แก้ไขผู้ใช้งาน' : 'สร้างผู้ใช้ใหม่'}</h2><label>User ID<input value={form.username} disabled={Boolean(editingUser)} onChange={(event) => setForm({ ...form, username: event.target.value })} required /></label><label>ชื่อที่แสดง<input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} required /></label><label>รหัสผ่าน {editingUser ? '(เว้นว่างได้ถ้าไม่เปลี่ยน)' : '(อย่างน้อย 4 ตัวอักษร)'}<input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} minLength={editingUser ? undefined : 4} required={!editingUser} /></label><label>สิทธิ์<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}><option value="VIEWER">Viewer — ดูข้อมูล</option><option value="ADMIN">Admin — จัดการระบบ</option></select></label>{(create.error || update.error || removePermanently.error) && <div className="login-error">{(create.error || update.error || removePermanently.error)?.message}</div>}<button className="primary" disabled={create.isPending || update.isPending}>{editingUser ? 'บันทึกการแก้ไข' : 'สร้างผู้ใช้'}</button>{editingUser && <button className="secondary" type="button" onClick={resetForm}>ยกเลิก</button>}</form></section></>
+  return <><section className="page-heading"><div><p className="eyebrow">ACCESS CONTROL</p><h1>ผู้ใช้งานและสิทธิ์</h1><p>เฉพาะ Admin เท่านั้นที่สร้าง แก้ไขสิทธิ์ ปิดใช้งาน และลบบัญชีผู้ใช้ได้</p></div></section><section className="workspace-grid"><article className="panel"><div className="panel-header"><h2>ผู้ใช้งาน</h2><RecordCount total={users.data?.length} label="บัญชี" fetching={users.isFetching} /></div><div className="data-list">{users.data?.map((user) => <div key={user.id}><p><strong>{user.username}</strong><small>{user.display_name}</small></p><i className={user.active ? 'active-state' : ''}>{user.active ? (user.role === 'ADMIN' ? 'Admin' : 'Viewer') : 'ปิดใช้งาน'}</i><button className="text-button" type="button" onClick={() => { setEditingUser(user); setForm({ username: user.username || '', display_name: user.display_name, password: '', role: user.role }) }}>แก้ไข</button>{user.id !== me.data?.id && user.active && <button className="text-button" type="button" onClick={() => window.confirm(`ปิดใช้งาน User ${user.username} ใช่หรือไม่`) && deactivate.mutate(user.id)}>ปิดใช้งาน</button>}{user.id !== me.data?.id && <button className="text-button" type="button" onClick={() => window.confirm(`ลบบัญชี User ${user.username} ถาวรใช่หรือไม่\n\nการลบนี้ย้อนกลับไม่ได้`) && removePermanently.mutate(user.id)}>ลบถาวร</button>}</div>)}</div></article><form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); editingUser ? update.mutate() : create.mutate() }}><h2>{editingUser ? 'แก้ไขผู้ใช้งาน' : 'สร้างผู้ใช้ใหม่'}</h2><label>User ID<input value={form.username} disabled={Boolean(editingUser)} onChange={(event) => setForm({ ...form, username: event.target.value })} required /></label><label>ชื่อที่แสดง<input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} required /></label><label>รหัสผ่าน {editingUser ? '(เว้นว่างได้ถ้าไม่เปลี่ยน)' : '(อย่างน้อย 4 ตัวอักษร)'}<input type="password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} minLength={editingUser ? undefined : 4} required={!editingUser} /></label><label>สิทธิ์<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}><option value="VIEWER">Viewer — ดูข้อมูล</option><option value="ADMIN">Admin — จัดการระบบ</option></select></label>{(create.error || update.error || removePermanently.error) && <div className="login-error">{(create.error || update.error || removePermanently.error)?.message}</div>}<button className="primary" disabled={create.isPending || update.isPending}>{editingUser ? 'บันทึกการแก้ไข' : 'สร้างผู้ใช้'}</button>{editingUser && <button className="secondary" type="button" onClick={resetForm}>ยกเลิก</button>}</form></section></>
 }
 
 type Draft = { id: string; draft_type: string; status: string; original_text: string; suggestions: { label: string; score: number }[] }
 export function DraftsPage() {
   const query = useQuery({ queryKey: ['drafts'], queryFn: () => api<Draft[]>('/drafts?status=PENDING') })
-  return <><section className="page-heading"><div><p className="eyebrow">ADMIN REVIEW</p><h1>ตรวจข้อมูลร่าง</h1><p>ข้อมูลไม่แน่ชัดจะไม่ถูกสร้างเป็น Master Data จนกว่า Admin พิจารณา</p></div></section><article className="panel"><div className="data-list">{query.data?.map((draft) => <div key={draft.id}><span className="code-chip">{draft.draft_type}</span><p><strong>{draft.original_text}</strong><small>{draft.suggestions[0] ? `ใกล้เคียง ${draft.suggestions[0].label} · ${draft.suggestions[0].score}%` : 'ไม่พบข้อมูลใกล้เคียง'}</small></p><i>{draft.status}</i></div>)}{query.data?.length === 0 && <div className="empty-state">ไม่มี Draft รอตรวจสอบ</div>}</div></article></>
+  return <><section className="page-heading"><div><p className="eyebrow">ADMIN REVIEW</p><h1>ตรวจข้อมูลร่าง</h1><p>ข้อมูลไม่แน่ชัดจะไม่ถูกสร้างเป็น Master Data จนกว่า Admin พิจารณา</p></div></section><article className="panel"><div className="panel-header"><h2>Draft รอตรวจสอบ</h2><RecordCount total={query.data?.length} label="รายการ" fetching={query.isFetching} /></div><div className="data-list">{query.data?.map((draft) => <div key={draft.id}><span className="code-chip">{draft.draft_type}</span><p><strong>{draft.original_text}</strong><small>{draft.suggestions[0] ? `ใกล้เคียง ${draft.suggestions[0].label} · ${draft.suggestions[0].score}%` : 'ไม่พบข้อมูลใกล้เคียง'}</small></p><i>{draft.status}</i></div>)}{query.data?.length === 0 && <div className="empty-state">ไม่มี Draft รอตรวจสอบ</div>}</div></article></>
 }
 
