@@ -33,9 +33,9 @@ const CHART_COLORS = ['#16877d', '#397bad', '#c57b19', '#7659a8', '#cf5d72', '#4
 
 function MonthlyEquipmentChart({ series }: { series: Metrics['monthly_equipment_appointments'] }) {
   const maxValue = Math.max(1, ...series.flatMap((item) => item.monthly_counts))
-  if (series.length === 0) return <div className="chart-empty">ยังไม่มีเครื่องที่กำหนดวันนัดในปีนี้</div>
+  if (series.length === 0) return <div className="chart-empty">ยังไม่มีรอบ PM ในแผนปีนี้</div>
   return (
-    <div className="appointment-chart" role="img" aria-label="แผนภูมิจำนวนเครื่องที่มีนัดหมาย แยกตามเดือนและชื่ออุปกรณ์">
+    <div className="appointment-chart" role="img" aria-label="แผนภูมิจำนวนเครื่องตามแผน PM แยกตามเดือนและชื่ออุปกรณ์">
       <div className="chart-legend">
         {series.map((item, index) => <span key={item.equipment_name}><i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />{item.equipment_name}<b>{item.total.toLocaleString('th-TH')}</b></span>)}
       </div>
@@ -48,7 +48,7 @@ function MonthlyEquipmentChart({ series }: { series: Metrics['monthly_equipment_
               <div className="chart-bars">
                 {series.map((item, seriesIndex) => {
                   const value = item.monthly_counts[monthIndex] ?? 0
-                  return <i key={item.equipment_name} style={{ height: `${Math.max(value ? 8 : 0, (value / maxValue) * 100)}%`, background: CHART_COLORS[seriesIndex % CHART_COLORS.length] }} title={`${month} ${item.equipment_name}: ${value} เครื่อง`} />
+                  return <i key={item.equipment_name} style={{ height: `${Math.max(value ? 8 : 0, (value / maxValue) * 100)}%`, background: CHART_COLORS[seriesIndex % CHART_COLORS.length] }} title={`${month} ${item.equipment_name}: ${value} เครื่องตามแผน`} />
                 })}
               </div>
               <span>{month}</span>
@@ -60,6 +60,13 @@ function MonthlyEquipmentChart({ series }: { series: Metrics['monthly_equipment_
   )
 }
 
+const APPOINTMENT_STATUS_LABELS: Record<string, string> = {
+  UNSCHEDULED: 'ยังไม่กำหนดวัน',
+  PENDING_CONFIRMATION: 'รอยืนยัน',
+  CONFIRMED: 'ยืนยันแล้ว',
+  RESCHEDULE_REQUESTED: 'ขอเลื่อนนัด',
+}
+
 function MonthlyAppointmentPlans({ groups }: { groups: Metrics['monthly_appointment_plans'] }) {
   const [selectedMonth, setSelectedMonth] = useState(0)
   const visibleGroups = selectedMonth ? groups.filter((group) => group.month === selectedMonth) : groups
@@ -68,22 +75,24 @@ function MonthlyAppointmentPlans({ groups }: { groups: Metrics['monthly_appointm
   return (
     <section className="monthly-plan-list">
       <div className="monthly-plan-heading">
-        <div><h3>แผนนัดหมายที่มีอยู่</h3><p>แสดงวันนัดปัจจุบัน โรงพยาบาล และข้อมูลระบุตัวเครื่อง</p></div>
+        <div><h3>เครื่องตามแผนแต่ละเดือน</h3><p>แสดงทุกรอบในแผน PM แม้ยังไม่ได้รับวันนัดจากช่าง</p></div>
         <label>ดูเดือน
           <select value={selectedMonth} onChange={(event) => setSelectedMonth(Number(event.target.value))}>
-            <option value={0}>ทุกเดือน ({total.toLocaleString('th-TH')} นัด)</option>
+            <option value={0}>ทุกเดือน ({total.toLocaleString('th-TH')} รอบ)</option>
             {groups.map((group) => <option key={group.month} value={group.month}>{FULL_MONTHS[group.month - 1]} ({group.appointments.length})</option>)}
           </select>
         </label>
       </div>
       <div className="monthly-plan-groups">
         {visibleGroups.map((group) => <article className="monthly-plan-group" key={group.month}>
-          <header><strong>{FULL_MONTHS[group.month - 1]}</strong><span>{group.appointments.length.toLocaleString('th-TH')} นัด</span></header>
+          <header><strong>{FULL_MONTHS[group.month - 1]}</strong><span>{group.appointments.length.toLocaleString('th-TH')} รอบ</span></header>
           <div>
-            {group.appointments.map((appointment) => <div className="appointment-plan-row" key={appointment.appointment_id}>
-              <time dateTime={appointment.scheduled_date}>{new Date(`${appointment.scheduled_date}T00:00:00Z`).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' })}</time>
+            {group.appointments.map((appointment) => <div className="appointment-plan-row" key={appointment.pm_slot_id}>
+              {appointment.scheduled_date
+                ? <time dateTime={appointment.scheduled_date}>{new Date(`${appointment.scheduled_date}T00:00:00Z`).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' })}</time>
+                : <span className="date-pending">รอวันนัด</span>}
               <p><strong>{appointment.hospital_name}</strong><small>{[appointment.equipment_name, appointment.model && `รุ่น ${appointment.model}`, appointment.serial_number && `เลขเครื่อง ${appointment.serial_number}`, appointment.room_location && `สถานที่ ${appointment.room_location}`].filter(Boolean).join(' · ')}</small></p>
-              <span className={`status-pill ${appointment.status.toLowerCase()}`}>{appointment.status}</span>
+              <span className={`status-pill ${appointment.status.toLowerCase()}`}>{APPOINTMENT_STATUS_LABELS[appointment.status] ?? appointment.status}</span>
             </div>)}
           </div>
         </article>)}
@@ -121,7 +130,7 @@ export function Dashboard() {
         <MetricCard title="ยังไม่ได้นัด" value={data?.unscheduled_slots ?? 0} note="PM Slot ไม่มีนัดปัจจุบัน" tone="blue" icon={CalendarCheck2} />
       </section>
       <article className="panel chart-panel">
-        <div className="panel-header"><div><span className="panel-kicker">MONTHLY APPOINTMENTS</span><h2>จำนวนเครื่องที่มีนัดหมายรายเดือน</h2><p>นับเครื่องไม่ซ้ำจากวันนัดปัจจุบัน แยกตามชื่ออุปกรณ์ และไม่รวมรายการยกเลิก</p></div><RecordCount total={data?.monthly_equipment_appointments.reduce((sum, item) => sum + item.total, 0)} label="เครื่อง-เดือน" fetching={query.isFetching} /></div>
+        <div className="panel-header"><div><span className="panel-kicker">MONTHLY PM PLAN</span><h2>จำนวนเครื่องตามแผน PM รายเดือน</h2><p>นับจากรอบ PM ในแผนของปีที่เลือก แยกตามชื่ออุปกรณ์ ไม่จำเป็นต้องมีวันนัดแล้ว</p></div><RecordCount total={data?.monthly_equipment_appointments.reduce((sum, item) => sum + item.total, 0)} label="เครื่อง-เดือน" fetching={query.isFetching} /></div>
         <MonthlyEquipmentChart series={data?.monthly_equipment_appointments ?? []} />
         <MonthlyAppointmentPlans groups={data?.monthly_appointment_plans ?? []} />
       </article>

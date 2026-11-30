@@ -93,6 +93,7 @@ select, .secondary { height: 39px; border: 1px solid #cfdbe4; border-radius: 9px
 .appointment-plan-row { min-height: 66px; padding: 10px 13px; border-top: 1px solid #e8eef2; display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .appointment-plan-row:first-child { border-top: 0; }
 .appointment-plan-row time { color: #176f68; font-size: 11px; font-weight: 700; }
+.appointment-plan-row .date-pending { color: #a76d20; font-size: 10px; font-weight: 700; }
 .appointment-plan-row p { min-width: 0; margin: 0; display: grid; gap: 3px; }
 .appointment-plan-row p strong { overflow: hidden; color: #24394d; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .appointment-plan-row p small { overflow: hidden; color: #7b8b9a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }

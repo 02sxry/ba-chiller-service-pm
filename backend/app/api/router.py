@@ -1119,32 +1119,36 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
     revisions_by_id = {revision.id: revision for revision in revisions}
     current_revisions = [revisions_by_id.get(item.current_revision_id) for item in appointments]
     confirmed = [item for item in appointments if item.confirmed_revision_id is not None and item.status != AppointmentStatus.CANCELLED]
-    scheduled_equipment = db.execute(
+    planned_equipment = db.execute(
         select(
-            Appointment.id,
-            Appointment.status,
+            PMSlot.id,
+            PMSlot.planned_month,
             Equipment.id,
             Equipment.equipment_name,
             Equipment.model,
             Equipment.serial_number,
             Equipment.room_location,
             Hospital.hospital_name,
+            Appointment.id,
+            Appointment.status,
             AppointmentRevision.scheduled_date,
         )
-        .select_from(Appointment)
-        .join(Equipment, Equipment.id == Appointment.equipment_id)
-        .join(Hospital, Hospital.id == Appointment.hospital_id)
-        .join(AppointmentRevision, AppointmentRevision.id == Appointment.current_revision_id)
+        .select_from(PMSlot)
+        .join(Equipment, Equipment.id == PMSlot.equipment_id)
+        .join(Hospital, Hospital.id == Equipment.hospital_id)
+        .outerjoin(Appointment, Appointment.pm_slot_id == PMSlot.id)
+        .outerjoin(AppointmentRevision, AppointmentRevision.id == Appointment.current_revision_id)
         .where(
-            AppointmentRevision.scheduled_date >= date(year, 1, 1),
-            AppointmentRevision.scheduled_date < date(year + 1, 1, 1),
-            Appointment.status != AppointmentStatus.CANCELLED,
+            PMSlot.plan_year == year,
+            bool_filter(PMSlot.active, True),
+            bool_filter(Equipment.active, True),
+            bool_filter(Hospital.active, True),
         )
     ).all()
     equipment_by_month: dict[str, list[set[uuid.UUID]]] = {}
-    for _, _, equipment_id, equipment_name, _, _, _, _, scheduled_date in scheduled_equipment:
+    for _, planned_month, equipment_id, equipment_name, _, _, _, _, _, _, _ in planned_equipment:
         months = equipment_by_month.setdefault(equipment_name, [set() for _ in range(12)])
-        months[scheduled_date.month - 1].add(equipment_id)
+        months[planned_month - 1].add(equipment_id)
     preferred_order = {name.casefold(): index for index, name in enumerate(["Varian", "C-Rad", "Chiller", "VisionRT"])}
     monthly_equipment_appointments = [
         {
@@ -1158,21 +1162,29 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
         )
     ]
     appointment_plans_by_month: dict[int, list[dict[str, object]]] = {}
-    for appointment_id, appointment_status, _, equipment_name, model, serial_number, room_location, hospital_name, scheduled_date in scheduled_equipment:
-        appointment_plans_by_month.setdefault(scheduled_date.month, []).append({
-            "appointment_id": appointment_id,
-            "scheduled_date": scheduled_date,
+    for pm_slot_id, planned_month, _, equipment_name, model, serial_number, room_location, hospital_name, appointment_id, appointment_status, scheduled_date in planned_equipment:
+        has_current_appointment = appointment_id is not None and appointment_status != AppointmentStatus.CANCELLED
+        appointment_plans_by_month.setdefault(planned_month, []).append({
+            "pm_slot_id": pm_slot_id,
+            "scheduled_date": scheduled_date if has_current_appointment else None,
             "hospital_name": hospital_name,
             "equipment_name": equipment_name,
             "model": model,
             "serial_number": serial_number,
             "room_location": room_location,
-            "status": appointment_status.value,
+            "status": appointment_status.value if has_current_appointment else "UNSCHEDULED",
         })
     monthly_appointment_plans = [
         {
             "month": month,
-            "appointments": sorted(items, key=lambda item: (item["scheduled_date"], str(item["hospital_name"]))),
+            "appointments": sorted(
+                items,
+                key=lambda item: (
+                    item["scheduled_date"] is None,
+                    item["scheduled_date"] or date.max,
+                    str(item["hospital_name"]),
+                ),
+            ),
         }
         for month, items in sorted(appointment_plans_by_month.items())
     ]

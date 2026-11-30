@@ -141,6 +141,20 @@ def test_plan_for_new_hospital_is_visible_in_slots(db) -> None:
             (2038, 8),
             (2038, 11),
         ]
+
+        dashboard = client.get("/api/v1/dashboard?year=2038", headers=headers)
+        assert dashboard.status_code == 200
+        chiller_series = next(
+            item for item in dashboard.json()["monthly_equipment_appointments"]
+            if item["equipment_name"] == "Chiller"
+        )
+        assert chiller_series["monthly_counts"] == [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]
+        plan_groups = dashboard.json()["monthly_appointment_plans"]
+        assert [group["month"] for group in plan_groups] == [2, 5, 8, 11]
+        assert all(
+            item["status"] == "UNSCHEDULED" and item["scheduled_date"] is None
+            for group in plan_groups for item in group["appointments"]
+        )
     finally:
         app.dependency_overrides.clear()
 

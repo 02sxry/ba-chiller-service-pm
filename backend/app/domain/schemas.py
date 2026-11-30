@@ -265,8 +265,8 @@ class EquipmentAppointmentSeries(BaseModel):
 
 
 class AppointmentPlanItem(BaseModel):
-    appointment_id: uuid.UUID
-    scheduled_date: date
+    pm_slot_id: uuid.UUID
+    scheduled_date: date | None
     hospital_name: str
     equipment_name: str
     model: str | None

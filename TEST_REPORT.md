@@ -218,3 +218,11 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - ตรวจผ่าน Browser UAT ด้วยข้อมูลจำลองสองโรงพยาบาล และยืนยันว่าเมนูย่อเข้าถึงลิงก์หน้าจริงทั้งหมด
 - Backend regression suite ผ่าน 69 tests, Ruff ผ่าน และ Frontend production build ผ่าน
 
+## ตรวจ Dashboard ให้ยึดแผน PM — 30 พฤศจิกายน 2026
+
+- เปลี่ยนแหล่งข้อมูลกราฟรายเดือนจากวันใน Appointment revision เป็น `PMSlot.plan_year` และ `PMSlot.planned_month`
+- เครื่องที่อยู่ในแผนแต่ยังไม่มี Appointment ถูกนับในกราฟและแสดงเป็น `ยังไม่กำหนดวัน`
+- Appointment ที่ถูกยกเลิกไม่ลบรอบออกจากแผน แต่กลับไปแสดงเป็นรอวันนัด
+- Regression test สร้างแผน Chiller 4 รอบในเดือน 2, 5, 8, 11 โดยไม่มี Appointment และยืนยันว่ากราฟ/รายการแผนแสดงครบ
+- Backend tests ผ่าน 69 tests, Ruff ผ่าน และ Frontend production build ผ่าน
+

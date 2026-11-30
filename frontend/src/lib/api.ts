@@ -20,8 +20,8 @@ export type Metrics = {
   monthly_appointment_plans: {
     month: number
     appointments: {
-      appointment_id: string
-      scheduled_date: string
+      pm_slot_id: string
+      scheduled_date: string | null
       hospital_name: string
       equipment_name: string
       model: string | null
