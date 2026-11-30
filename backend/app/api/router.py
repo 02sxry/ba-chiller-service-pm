@@ -137,6 +137,18 @@ def health(db: Db) -> HealthResponse:
             "gemini": "configured" if settings.gemini_api_key else "disabled",
             "notifications": "enabled" if settings.notifications_enabled and not settings.notification_kill_switch else "disabled",
         },
+        readiness={
+            "environment": settings.app_env,
+            "timezone": settings.timezone,
+            "line_credentials": bool(settings.line_channel_secret and settings.line_channel_access_token),
+            "line_allowlist_count": len(settings.line_allowlist),
+            "google_credentials": bool(settings.google_service_account_file),
+            "google_targets": bool(settings.google_spreadsheet_id and settings.google_drive_root_folder_id),
+            "google_real_provider": settings.google_use_real_provider,
+            "notifications_enabled": settings.notifications_enabled,
+            "notification_kill_switch": settings.notification_kill_switch,
+            "safe_for_local_uat": settings.notification_kill_switch and not settings.notifications_enabled,
+        },
     )
 
 
@@ -1107,6 +1119,33 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
     revisions_by_id = {revision.id: revision for revision in revisions}
     current_revisions = [revisions_by_id.get(item.current_revision_id) for item in appointments]
     confirmed = [item for item in appointments if item.confirmed_revision_id is not None and item.status != AppointmentStatus.CANCELLED]
+    scheduled_equipment = db.execute(
+        select(Equipment.id, Equipment.equipment_name, AppointmentRevision.scheduled_date)
+        .select_from(Appointment)
+        .join(Equipment, Equipment.id == Appointment.equipment_id)
+        .join(AppointmentRevision, AppointmentRevision.id == Appointment.current_revision_id)
+        .where(
+            AppointmentRevision.scheduled_date >= date(year, 1, 1),
+            AppointmentRevision.scheduled_date < date(year + 1, 1, 1),
+            Appointment.status != AppointmentStatus.CANCELLED,
+        )
+    ).all()
+    equipment_by_month: dict[str, list[set[uuid.UUID]]] = {}
+    for equipment_id, equipment_name, scheduled_date in scheduled_equipment:
+        months = equipment_by_month.setdefault(equipment_name, [set() for _ in range(12)])
+        months[scheduled_date.month - 1].add(equipment_id)
+    preferred_order = {name.casefold(): index for index, name in enumerate(["Varian", "C-Rad", "Chiller", "VisionRT"])}
+    monthly_equipment_appointments = [
+        {
+            "equipment_name": equipment_name,
+            "monthly_counts": [len(equipment_ids) for equipment_ids in months],
+            "total": sum(len(equipment_ids) for equipment_ids in months),
+        }
+        for equipment_name, months in sorted(
+            equipment_by_month.items(),
+            key=lambda item: (preferred_order.get(item[0].casefold(), len(preferred_order)), item[0].casefold()),
+        )
+    ]
     return DashboardMetrics(
         total_pm_slots=total_pm_slots,
         confirmed_appointments=len(confirmed),
@@ -1131,5 +1170,6 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
         admin_changed_appointments=sum(bool(item.confirmed_revision_id and item.current_revision_id != item.confirmed_revision_id) for item in appointments),
         failed_notifications=db.scalar(select(func.count()).select_from(NotificationJob).where(NotificationJob.status.in_([NotificationStatus.FAILED, NotificationStatus.REVIEW_REQUIRED]))) or 0,
         sync_errors=db.scalar(select(func.count()).select_from(SyncEvent).where(SyncEvent.status.in_([SyncStatus.FAILED, SyncStatus.CONFLICT]))) or 0,
+        monthly_equipment_appointments=monthly_equipment_appointments,
     )
 

@@ -12,6 +12,11 @@ export type Metrics = {
   admin_changed_appointments: number
   failed_notifications: number
   sync_errors: number
+  monthly_equipment_appointments: {
+    equipment_name: string
+    monthly_counts: number[]
+    total: number
+  }[]
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'

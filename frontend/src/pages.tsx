@@ -27,6 +27,38 @@ function RecordCount({ total, visible, label = 'รายการ', fetching = 
   )
 }
 
+const CHART_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+const CHART_COLORS = ['#16877d', '#397bad', '#c57b19', '#7659a8', '#cf5d72', '#4d8290']
+
+function MonthlyEquipmentChart({ series }: { series: Metrics['monthly_equipment_appointments'] }) {
+  const maxValue = Math.max(1, ...series.flatMap((item) => item.monthly_counts))
+  if (series.length === 0) return <div className="chart-empty">ยังไม่มีเครื่องที่กำหนดวันนัดในปีนี้</div>
+  return (
+    <div className="appointment-chart" role="img" aria-label="แผนภูมิจำนวนเครื่องที่มีนัดหมาย แยกตามเดือนและชื่ออุปกรณ์">
+      <div className="chart-legend">
+        {series.map((item, index) => <span key={item.equipment_name}><i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />{item.equipment_name}<b>{item.total.toLocaleString('th-TH')}</b></span>)}
+      </div>
+      <div className="chart-scroll">
+        <div className="chart-months">
+          {CHART_MONTHS.map((month, monthIndex) => {
+            const monthTotal = series.reduce((total, item) => total + (item.monthly_counts[monthIndex] ?? 0), 0)
+            return <div className="chart-month" key={month}>
+              <strong>{monthTotal || '—'}</strong>
+              <div className="chart-bars">
+                {series.map((item, seriesIndex) => {
+                  const value = item.monthly_counts[monthIndex] ?? 0
+                  return <i key={item.equipment_name} style={{ height: `${Math.max(value ? 8 : 0, (value / maxValue) * 100)}%`, background: CHART_COLORS[seriesIndex % CHART_COLORS.length] }} title={`${month} ${item.equipment_name}: ${value} เครื่อง`} />
+                })}
+              </div>
+              <span>{month}</span>
+            </div>
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function Dashboard() {
   const currentYear = getBangkokDate().year
   const buddhistYear = currentYear + 543
@@ -35,7 +67,10 @@ export function Dashboard() {
     queryKey: ['dashboard', year],
     queryFn: () => api<Metrics>(`/dashboard?year=${year}`),
   })
+  const health = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/health') })
   const data = query.data
+  const integrationStatus = (name: string) => health.data?.integrations[name] ?? 'กำลังตรวจสอบ'
+  const integrationTone = (value: string) => value === 'configured' || value === 'enabled' ? 'ok' : value === 'mock' ? 'mock' : 'off'
   return (
     <>
       <section className="page-heading">
@@ -52,6 +87,10 @@ export function Dashboard() {
         <MetricCard title="รอการยืนยัน" value={data?.pending_confirmation ?? 0} note="ส่งข้อเสนอแล้ว" tone="amber" icon={Clock3} />
         <MetricCard title="ยังไม่ได้นัด" value={data?.unscheduled_slots ?? 0} note="PM Slot ไม่มีนัดปัจจุบัน" tone="blue" icon={CalendarCheck2} />
       </section>
+      <article className="panel chart-panel">
+        <div className="panel-header"><div><span className="panel-kicker">MONTHLY APPOINTMENTS</span><h2>จำนวนเครื่องที่มีนัดหมายรายเดือน</h2><p>นับเครื่องไม่ซ้ำจากวันนัดปัจจุบัน แยกตามชื่ออุปกรณ์ และไม่รวมรายการยกเลิก</p></div><RecordCount total={data?.monthly_equipment_appointments.reduce((sum, item) => sum + item.total, 0)} label="เครื่อง-เดือน" fetching={query.isFetching} /></div>
+        <MonthlyEquipmentChart series={data?.monthly_equipment_appointments ?? []} />
+      </article>
       <section className="dashboard-columns">
         <article className="panel">
           <div className="panel-header"><div><span className="panel-kicker">งานที่ต้องติดตาม</span><h2>คิวปฏิบัติการ</h2></div><button className="text-button">ดูทั้งหมด <ArrowUpRight size={15} /></button></div>
@@ -63,9 +102,7 @@ export function Dashboard() {
         </article>
         <article className="panel health-panel">
           <div className="panel-header"><div><span className="panel-kicker">INTEGRATION HEALTH</span><h2>สถานะการเชื่อมต่อ</h2></div></div>
-          <div className="health-row"><span><i className="status-dot mock" /> LINE Messaging API</span><em>Mock</em></div>
-          <div className="health-row"><span><i className="status-dot mock" /> Google Workspace</span><em>Mock</em></div>
-          <div className="health-row"><span><i className="status-dot off" /> Gemini</span><em>ปิดใช้งาน</em></div>
+          {['line', 'google', 'gemini'].map((name) => { const value = integrationStatus(name); return <div className="health-row" key={name}><span><i className={`status-dot ${integrationTone(value)}`} />{name === 'line' ? 'LINE Messaging API' : name === 'google' ? 'Google Workspace' : 'Gemini'}</span><em>{value}</em></div> })}
           <div className="health-row"><span><i className={(data?.failed_notifications ?? 0) > 0 ? 'status-dot error' : 'status-dot ok'} /> Notification jobs</span><em>{data?.failed_notifications ?? 0} ผิดพลาด</em></div>
         </article>
       </section>
@@ -1496,10 +1533,35 @@ export function ReportsPage() {
   return <><section className="page-heading"><div><p className="eyebrow">PLANNING REPORTS</p><h1>รายงานสถานะนัดหมาย</h1><p>รายงานตาม plan year และไม่อนุมานว่างานบริการเสร็จ</p></div><div className="heading-actions"><label>ปีแผน<select value={year} onChange={(event) => setYear(Number(event.target.value))}><option value={currentYear}>{currentYear + 543}</option><option value={currentYear + 1}>{currentYear + 544}</option></select></label></div></section><article className="panel report-grid">{rows.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value.toLocaleString('th-TH')}</strong></div>)}</article><div className="scope-note"><CalendarCheck2 size={18} /><span>จำนวน confirmation เป็นการยอมรับวันนัดล่วงหน้า ไม่มีข้อมูล Completed หรือ actual service count ในรายงานนี้</span></div></>
 }
 
-type Health = { status: string; database: string; integrations: Record<string, string> }
+type Health = {
+  status: string
+  database: string
+  integrations: Record<string, string>
+  readiness: {
+    environment: string
+    timezone: string
+    line_credentials: boolean
+    line_allowlist_count: number
+    google_credentials: boolean
+    google_targets: boolean
+    google_real_provider: boolean
+    notifications_enabled: boolean
+    notification_kill_switch: boolean
+    safe_for_local_uat: boolean
+  }
+}
 export function SettingsPage() {
   const query = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/health') })
-  return <><section className="page-heading"><div><p className="eyebrow">OPERATIONS</p><h1>ตั้งค่าและสถานะระบบ</h1><p>แสดงสถานะจริงจาก backend โดยไม่จำลองว่าเชื่อมต่อสำเร็จ</p></div></section><article className="panel settings-grid"><div><span>SQL Server</span><strong>{query.data?.database ?? 'กำลังตรวจสอบ'}</strong></div>{Object.entries(query.data?.integrations ?? {}).map(([name, value]) => <div key={name}><span>{name}</span><strong>{value}</strong></div>)}</article><div className="callout"><AlertTriangle size={19} /><span>Notification ส่งจริงถูกปิดตามค่าเริ่มต้น ต้องตั้ง credentials, allowlist และปิด kill switch หลังได้รับอนุมัติ production เท่านั้น</span></div></>
+  const readiness = query.data?.readiness
+  const checks = [
+    ['SQL Server', query.data?.database === 'ok', query.data?.database ?? 'กำลังตรวจสอบ'],
+    ['LINE credentials', readiness?.line_credentials, readiness?.line_credentials ? 'พร้อม' : 'ยังไม่ได้ตั้งค่า'],
+    ['LINE allowlist', Boolean(readiness?.line_allowlist_count), readiness ? `${readiness.line_allowlist_count} ปลายทาง` : 'กำลังตรวจสอบ'],
+    ['Google credentials', readiness?.google_credentials, readiness?.google_credentials ? 'พร้อม' : 'ยังไม่ได้ตั้งค่า'],
+    ['Google target IDs', readiness?.google_targets, readiness?.google_targets ? 'พร้อม' : 'ยังไม่ได้ตั้งค่า'],
+    ['Google real provider', readiness?.google_real_provider, readiness?.google_real_provider ? 'เปิด' : 'Mock'],
+  ] as const
+  return <><section className="page-heading"><div><p className="eyebrow">UAT & GO-LIVE READINESS</p><h1>ตั้งค่าและความพร้อมระบบ</h1><p>ตรวจสถานะจาก Backend โดยไม่แสดงรหัสลับ และยังไม่ส่งข้อความจริงระหว่าง UAT</p></div><button className="secondary" onClick={() => query.refetch()}><RefreshCcw size={16} /> ตรวจอีกครั้ง</button></section>{readiness?.safe_for_local_uat && <div className="scope-note"><CircleCheckBig size={19} /><span><strong>โหมด UAT ปลอดภัย</strong> Notification ปิดอยู่และ Kill switch เปิดอยู่ จึงยังไม่ส่ง LINE จริง</span></div>}<article className="panel readiness-grid">{checks.map(([label, passed, detail]) => <div key={label} className={passed ? 'ready' : 'pending'}><span>{passed ? <CircleCheckBig size={18} /> : <Clock3 size={18} />}{label}</span><strong>{detail}</strong></div>)}</article><article className="panel go-live-panel"><div><span className="panel-kicker">LOCAL UAT</span><h2>ขั้นเตรียมก่อนเปิดใช้งานจริง</h2></div><ol><li>กรอก LINE credentials และ Group ID ที่อนุญาตในไฟล์ <code>backend/.env</code></li><li>กรอก Google credential file และ Spreadsheet/Drive ID หากต้องใช้การ Sync</li><li>ทดสอบข้อมูล โรงพยาบาล อุปกรณ์ แผน PM การนัด และสิทธิ์ผู้ใช้ให้ผ่านก่อน</li><li>เมื่อขึ้น Server จริงจึงตั้ง Public HTTPS webhook ไปที่ <code>/api/v1/line/webhook</code></li><li>เปิดการส่งจริงเป็นขั้นตอนสุดท้าย หลังตรวจ allowlist และสำรองฐานข้อมูลแล้วเท่านั้น</li></ol></article><div className="callout"><AlertTriangle size={19} /><span>ห้ามใส่ Channel secret, access token หรือไฟล์ Service Account ลง GitHub ระบบจะอ่านค่าจาก <code>backend/.env</code> บนเครื่องที่รันเท่านั้น</span></div></>
 }
 
 type UserRecord = { id: string; username: string | null; display_name: string; role: 'ADMIN' | 'VIEWER'; active: boolean }

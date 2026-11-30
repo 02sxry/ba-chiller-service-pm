@@ -196,3 +196,15 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - SQLAlchemy ตรวจ connection ก่อนใช้, recycle ทุก 30 นาที และหยุดรอ pool ภายใน 10 วินาที
 - Python compile, Ruff, `git diff --check` และ Frontend production build ผ่าน
 
+## ตรวจ Dashboard, เมนู และความพร้อม UAT — 30 พฤศจิกายน 2026
+
+- Dashboard นับอุปกรณ์จาก current appointment revision ตามปีปฏิทินของวันนัด ไม่รวมสถานะยกเลิก และนับ equipment ID ไม่ซ้ำภายในเดือน
+- กราฟแสดง 12 เดือน แยกสีตามชื่ออุปกรณ์ พร้อมยอดเครื่อง-เดือนและ empty state
+- Sidebar จัดเป็น 5 หมวดแบบยุบ/ขยาย และเปิดหมวดของหน้าปัจจุบันอัตโนมัติ; route ภายในเดิมยังอยู่ครบ
+- Topbar อ่านชื่อ/สิทธิ์จาก `/auth/me` และแสดงวันเวลา `Asia/Bangkok` อัปเดตทุกวินาที
+- `/health` เพิ่ม readiness flags ที่ไม่เปิดเผย credentials; หน้า Settings แสดง checklist สำหรับ LINE/Google และยืนยัน UAT kill switch
+- `ruff check app tests` ผ่าน
+- Backend regression suite ผ่าน `69 tests` บน SQLite test schema ชั่วคราว
+- Frontend `npm run build` ผ่าน TypeScript และ Vite production build
+- ชุด integration ที่ชี้ SQL Server จริงยังต้องรันบนเครื่อง SQLEXPRESS เพราะ execution host ไม่มี Microsoft ODBC Driver 18
+

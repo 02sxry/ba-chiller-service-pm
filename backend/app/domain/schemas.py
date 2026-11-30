@@ -258,6 +258,12 @@ class RevisionView(ORMModel):
     created_at: datetime
 
 
+class EquipmentAppointmentSeries(BaseModel):
+    equipment_name: str
+    monthly_counts: list[int]
+    total: int
+
+
 class DashboardMetrics(BaseModel):
     total_pm_slots: int
     confirmed_appointments: int
@@ -272,6 +278,7 @@ class DashboardMetrics(BaseModel):
     admin_changed_appointments: int
     failed_notifications: int
     sync_errors: int
+    monthly_equipment_appointments: list[EquipmentAppointmentSeries]
 
 
 class BulkApprovalResult(BaseModel):
@@ -337,6 +344,7 @@ class HealthResponse(BaseModel):
     status: str
     database: str
     integrations: dict[str, Any]
+    readiness: dict[str, Any]
 
 
 class HospitalSheetSubmission(BaseModel):

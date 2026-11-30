@@ -77,6 +77,10 @@ Operational integration milestone: Google provider adapter และ container b
 - เชื่อม workflow โรงพยาบาลใหม่ → อุปกรณ์ใหม่ → แผน PM: เลือกอุปกรณ์ล่าสุดให้อัตโนมัติ แยก Preview กับการบันทึกจริงให้ชัด และรีเฟรชหน้ารอบ PM จาก API ทุกครั้งที่เปิด
 - เพิ่มจำนวนรายการแบบ “ทั้งหมด/แสดงจากทั้งหมด” ในทุกหน้ารายการ พร้อมสถานะกำลังโหลด/อัปเดต
 - ปรับเสถียรภาพระยะยาว: API timeout 20 วินาที, รีเฟรชข้อมูลเมื่อกลับเข้าแท็บหรือเชื่อมต่อใหม่, จำกัดอายุ cache และ recycle SQL Server connection pool
+- Dashboard แสดงกราฟจำนวนเครื่องที่มีวันนัดปัจจุบันรายเดือน แยกตามชื่ออุปกรณ์ นับเครื่องไม่ซ้ำและไม่รวมรายการยกเลิก
+- จัดเมนูเป็น 5 หมวดแบบยุบ/ขยาย ลดหน้าซ้ำออกจากเมนูหลักโดยยังคง route เดิม และรักษาไอคอนเมื่อย่อ Sidebar
+- แถบด้านบนแสดงชื่อและ User ID จากบัญชีที่เข้าสู่ระบบ พร้อมวันเวลาไทยแบบเรียลไทม์
+- หน้า Settings แสดง UAT/Go-live readiness โดยไม่เปิดเผย secret และเพิ่มคู่มือ `docs/UAT_GO_LIVE.md`; การส่งจริงยังถูกปิดด้วย Notification flag และ Kill switch
 
 ## Tests executed
 
@@ -113,6 +117,7 @@ Operational integration milestone: Google provider adapter และ container b
 - Unit tests สูตรรอบข้ามปีและสิทธิ์โรงพยาบาลปิดใช้งานผ่าน 10 tests, Ruff ผ่าน และ Frontend production build ผ่าน
 - Service smoke test การคำนวณแผนเดิมใหม่ผ่าน และ UI มีปุ่มยืนยันแยกจากการสร้างแผนใหม่
 - Frontend production build ผ่านหลังแก้ Preview ค้างและลดรายการอุปกรณ์ด้วยตัวกรองโรงพยาบาล
+- Ruff ผ่าน, Backend tests ผ่าน 69 tests บนฐานทดสอบชั่วคราว และ Frontend production build ผ่านหลังเพิ่ม Dashboard/menu/readiness
 
 ## ข้อจำกัดและงานคงเหลือ
 
@@ -131,6 +136,7 @@ Operational integration milestone: Google provider adapter และ container b
 3. เพิ่ม browser E2E เมื่อมี browser runtime
 4. ทดสอบ public TLS/tunnel กับ LINE Verify Webhook หลังได้รับ credentials และอนุมัติ network
 5. ทำ acceptance rehearsal ด้วยข้อมูลจำลองก่อนเชื่อม credentials จริง
+6. รัน UAT บน SQLEXPRESS ของโน้ตบุ๊ก โดยตรวจกราฟรายเดือน เมนู responsive ชื่อผู้ใช้/เวลา และหน้า readiness
 
 ## Latest Git commit
 

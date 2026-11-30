@@ -17,8 +17,9 @@ database_url = make_url(settings.database_url)
 engine_options: dict[str, object] = {
     "pool_pre_ping": True,
     "pool_recycle": 1800,
-    "pool_timeout": 10,
 }
+if not database_url.drivername.startswith("sqlite"):
+    engine_options["pool_timeout"] = 10
 if database_url.drivername == "mssql+pyodbc":
     # pyodbc's bulk insert path is considerably faster for SQL Server.
     engine_options["fast_executemany"] = True
