@@ -264,6 +264,22 @@ class EquipmentAppointmentSeries(BaseModel):
     total: int
 
 
+class AppointmentPlanItem(BaseModel):
+    appointment_id: uuid.UUID
+    scheduled_date: date
+    hospital_name: str
+    equipment_name: str
+    model: str | None
+    serial_number: str | None
+    room_location: str | None
+    status: str
+
+
+class MonthlyAppointmentPlan(BaseModel):
+    month: int
+    appointments: list[AppointmentPlanItem]
+
+
 class DashboardMetrics(BaseModel):
     total_pm_slots: int
     confirmed_appointments: int
@@ -279,6 +295,7 @@ class DashboardMetrics(BaseModel):
     failed_notifications: int
     sync_errors: int
     monthly_equipment_appointments: list[EquipmentAppointmentSeries]
+    monthly_appointment_plans: list[MonthlyAppointmentPlan]
 
 
 class BulkApprovalResult(BaseModel):

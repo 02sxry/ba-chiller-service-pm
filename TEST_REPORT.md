@@ -208,3 +208,13 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - Frontend `npm run build` ผ่าน TypeScript และ Vite production build
 - ชุด integration ที่ชี้ SQL Server จริงยังต้องรันบนเครื่อง SQLEXPRESS เพราะ execution host ไม่มี Microsoft ODBC Driver 18
 
+## ตรวจแก้ Sidebar และรายละเอียด Monthly Appointments — 30 พฤศจิกายน 2026
+
+- เมนู `ภาพรวม` เป็นลิงก์หน้าเดียวโดยไม่สร้างหัวข้อแม่ชื่อซ้ำ
+- เมื่อย่อ Sidebar ระบบ flatten เมนูทุกหมวดเป็นไอคอนหน้าจริงครบ 17 หน้า พร้อม title และ active state
+- ซ่อนข้อความเมนูออกจาก layout ในโหมดย่อและปิด horizontal overflow ป้องกันไอคอนถูกดันหรือตัดครึ่ง
+- Dashboard API ส่งแผนนัดหมายปัจจุบันแยกตามเดือน โดยไม่รวมรายการยกเลิก
+- รายการนัดแสดงโรงพยาบาล ชื่อเครื่อง รุ่น เลขเครื่อง และสถานที่ พร้อม dropdown เลือกเดือน
+- ตรวจผ่าน Browser UAT ด้วยข้อมูลจำลองสองโรงพยาบาล และยืนยันว่าเมนูย่อเข้าถึงลิงก์หน้าจริงทั้งหมด
+- Backend regression suite ผ่าน 69 tests, Ruff ผ่าน และ Frontend production build ผ่าน
+

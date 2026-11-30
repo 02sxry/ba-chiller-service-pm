@@ -17,6 +17,19 @@ export type Metrics = {
     monthly_counts: number[]
     total: number
   }[]
+  monthly_appointment_plans: {
+    month: number
+    appointments: {
+      appointment_id: string
+      scheduled_date: string
+      hospital_name: string
+      equipment_name: string
+      model: string | null
+      serial_number: string | null
+      room_location: string | null
+      status: string
+    }[]
+  }[]
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'

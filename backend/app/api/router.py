@@ -1120,9 +1120,20 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
     current_revisions = [revisions_by_id.get(item.current_revision_id) for item in appointments]
     confirmed = [item for item in appointments if item.confirmed_revision_id is not None and item.status != AppointmentStatus.CANCELLED]
     scheduled_equipment = db.execute(
-        select(Equipment.id, Equipment.equipment_name, AppointmentRevision.scheduled_date)
+        select(
+            Appointment.id,
+            Appointment.status,
+            Equipment.id,
+            Equipment.equipment_name,
+            Equipment.model,
+            Equipment.serial_number,
+            Equipment.room_location,
+            Hospital.hospital_name,
+            AppointmentRevision.scheduled_date,
+        )
         .select_from(Appointment)
         .join(Equipment, Equipment.id == Appointment.equipment_id)
+        .join(Hospital, Hospital.id == Appointment.hospital_id)
         .join(AppointmentRevision, AppointmentRevision.id == Appointment.current_revision_id)
         .where(
             AppointmentRevision.scheduled_date >= date(year, 1, 1),
@@ -1131,7 +1142,7 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
         )
     ).all()
     equipment_by_month: dict[str, list[set[uuid.UUID]]] = {}
-    for equipment_id, equipment_name, scheduled_date in scheduled_equipment:
+    for _, _, equipment_id, equipment_name, _, _, _, _, scheduled_date in scheduled_equipment:
         months = equipment_by_month.setdefault(equipment_name, [set() for _ in range(12)])
         months[scheduled_date.month - 1].add(equipment_id)
     preferred_order = {name.casefold(): index for index, name in enumerate(["Varian", "C-Rad", "Chiller", "VisionRT"])}
@@ -1145,6 +1156,25 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
             equipment_by_month.items(),
             key=lambda item: (preferred_order.get(item[0].casefold(), len(preferred_order)), item[0].casefold()),
         )
+    ]
+    appointment_plans_by_month: dict[int, list[dict[str, object]]] = {}
+    for appointment_id, appointment_status, _, equipment_name, model, serial_number, room_location, hospital_name, scheduled_date in scheduled_equipment:
+        appointment_plans_by_month.setdefault(scheduled_date.month, []).append({
+            "appointment_id": appointment_id,
+            "scheduled_date": scheduled_date,
+            "hospital_name": hospital_name,
+            "equipment_name": equipment_name,
+            "model": model,
+            "serial_number": serial_number,
+            "room_location": room_location,
+            "status": appointment_status.value,
+        })
+    monthly_appointment_plans = [
+        {
+            "month": month,
+            "appointments": sorted(items, key=lambda item: (item["scheduled_date"], str(item["hospital_name"]))),
+        }
+        for month, items in sorted(appointment_plans_by_month.items())
     ]
     return DashboardMetrics(
         total_pm_slots=total_pm_slots,
@@ -1171,5 +1201,6 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
         failed_notifications=db.scalar(select(func.count()).select_from(NotificationJob).where(NotificationJob.status.in_([NotificationStatus.FAILED, NotificationStatus.REVIEW_REQUIRED]))) or 0,
         sync_errors=db.scalar(select(func.count()).select_from(SyncEvent).where(SyncEvent.status.in_([SyncStatus.FAILED, SyncStatus.CONFLICT]))) or 0,
         monthly_equipment_appointments=monthly_equipment_appointments,
+        monthly_appointment_plans=monthly_appointment_plans,
     )
 
