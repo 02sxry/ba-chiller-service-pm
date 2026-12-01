@@ -1372,6 +1372,13 @@ async def line_webhook(
                 try:
                     if action == "confirm":
                         confirm_appointment(db, token, group_id)
+                        db.add(NotificationJob(
+                            idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
+                            kind="LINE_TEXT_REPLY",
+                            destination_id=group_id,
+                            payload={"text": "ระบบได้รับการยืนยันนัดหมายเรียบร้อยแล้ว ขอบคุณครับ"},
+                            status=NotificationStatus.PENDING,
+                        ))
                         action_results.append({"event_id": event_id, "result": "CONFIRMED"})
                     elif action == "reschedule":
                         preferred_date_text = event.get("postback", {}).get("params", {}).get("date")
@@ -1382,10 +1389,24 @@ async def line_webhook(
                             date.fromisoformat(preferred_date_text) if preferred_date_text else None,
                             "ขอเลื่อนนัดผ่าน LINE postback",
                         )
+                        db.add(NotificationJob(
+                            idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
+                            kind="LINE_TEXT_REPLY",
+                            destination_id=group_id,
+                            payload={"text": "ระบบได้รับคำขอเลื่อนนัดแล้ว เจ้าหน้าที่จะตรวจสอบและติดต่อกลับครับ"},
+                            status=NotificationStatus.PENDING,
+                        ))
                         action_results.append({"event_id": event_id, "result": "RESCHEDULE_REQUESTED"})
                     else:
                         action_results.append({"event_id": event_id, "result": "UNKNOWN_ACTION"})
                 except (AppointmentError, ValueError) as exc:
+                    db.add(NotificationJob(
+                        idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
+                        kind="LINE_TEXT_REPLY",
+                        destination_id=group_id,
+                        payload={"text": f"ไม่สามารถดำเนินการได้: {exc} กรุณาติดต่อเจ้าหน้าที่ครับ"},
+                        status=NotificationStatus.PENDING,
+                    ))
                     action_results.append({"event_id": event_id, "result": f"REJECTED: {exc}"})
         elif event.get("type") == "message" and event.get("message", {}).get("type") == "text":
             mapping = db.scalar(select(LineGroupMapping).where(

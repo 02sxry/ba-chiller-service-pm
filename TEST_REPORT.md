@@ -276,3 +276,8 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - ทดสอบปลดงาน `REVIEW_REQUIRED → PENDING` และกด “ส่งตอนนี้” ซ้ำขณะเป็น PENDING ได้
 - ยืนยันงานใหม่ใช้เวลา UTC จากแอป ไม่รอคลาดเคลื่อนตาม timezone ของ SQL Server
 
+# ผลทดสอบ 1 ธันวาคม 2569 — LINE postback ยืนยันนัด
+
+- จำลอง signed webhook จากกลุ่มโรงพยาบาล กด postback ยืนยันนัด และตรวจสถานะเปลี่ยนเป็น CONFIRMED
+- ยืนยันว่าระบบสร้าง `LINE_TEXT_REPLY` กลับไปยัง group ID เดิม พร้อมข้อความยืนยันสำเร็จ
+

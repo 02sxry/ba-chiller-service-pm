@@ -77,5 +77,27 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
             notification = db.scalar(select(NotificationJob).where(NotificationJob.kind == "APPOINTMENT_PROPOSAL"))
             assert notification.destination_id == "uat-hospital"
             assert notification.payload["room_location"] == "ตึก 72 ปี"
+            confirm_body = json.dumps({"events": [{
+                "webhookEventId": "uat-confirm-event", "type": "postback",
+                "source": {"type": "group", "groupId": "uat-hospital"},
+                "postback": {"data": notification.payload["actions"]["confirm"]},
+            }]}).encode()
+            confirm_signature = base64.b64encode(
+                hmac.new(secret.encode(), confirm_body, hashlib.sha256).digest()
+            ).decode()
+            confirmed = client.post(
+                "/api/v1/line/webhook",
+                headers={"X-Line-Signature": confirm_signature, "Content-Type": "application/json"},
+                content=confirm_body,
+            )
+            assert confirmed.status_code == 200, confirmed.text
+            assert confirmed.json()["actions"][0]["result"] == "CONFIRMED"
+            assert client.get("/api/v1/appointments", headers=headers).json()[0]["status"] == "CONFIRMED"
+            reply = db.scalar(select(NotificationJob).where(
+                NotificationJob.idempotency_key == "LINE_POSTBACK_REPLY:uat-confirm-event"
+            ))
+            assert reply is not None
+            assert reply.destination_id == "uat-hospital"
+            assert "ยืนยันนัดหมายเรียบร้อย" in reply.payload["text"]
     finally:
         app.dependency_overrides.clear()
