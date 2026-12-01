@@ -1393,7 +1393,7 @@ async def line_webhook(
                             idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
-                            payload={"text": "ระบบได้รับคำขอเลื่อนนัดแล้ว เจ้าหน้าที่จะตรวจสอบและติดต่อกลับครับ"},
+                            payload={"text": "ระบบได้รับคำขอเลื่อนนัดแล้ว ไม่ทราบว่าสะดวกเป็นวันไหนครับ"},
                             status=NotificationStatus.PENDING,
                         ))
                         action_results.append({"event_id": event_id, "result": "RESCHEDULE_REQUESTED"})
