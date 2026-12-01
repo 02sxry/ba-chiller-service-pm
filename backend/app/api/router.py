@@ -19,6 +19,7 @@ from app.domain.models import (
     Appointment,
     AppointmentRevision,
     AuditLog,
+    DiscoveredLineGroup,
     Equipment,
     Hospital,
     LineGroupMapping,
@@ -43,6 +44,7 @@ from app.domain.schemas import (
     ConfirmRequest,
     DashboardMetrics,
     DateChangeRequest,
+    DiscoveredLineGroupView,
     DraftView,
     EquipmentCreate,
     EquipmentUpdate,
@@ -74,7 +76,7 @@ from app.domain.schemas import (
 )
 from app.integrations.gemini import build_intent_provider
 from app.integrations.google import build_google_provider
-from app.integrations.line import LineQuestionIntent, parse_line_question, verify_signature
+from app.integrations.line import LineQuestionIntent, fetch_line_group_summary, parse_line_question, verify_signature
 from app.services.appointments import (
     AppointmentError,
     approve_appointment,
@@ -608,6 +610,34 @@ def list_line_groups(db: Db, _: AdminUser) -> list[LineGroupMapping]:
     ).all())
 
 
+@router.get("/line-groups/discovered", response_model=list[DiscoveredLineGroupView], tags=["line"])
+def list_discovered_line_groups(db: Db, _: AdminUser) -> list[DiscoveredLineGroupView]:
+    discovered = list(db.scalars(
+        select(DiscoveredLineGroup).order_by(DiscoveredLineGroup.last_seen_at.desc())
+    ).all())
+    mappings = {
+        item.line_group_id: item
+        for item in db.scalars(select(LineGroupMapping)).all()
+    }
+    return [
+        DiscoveredLineGroupView.model_validate({
+            "id": item.id,
+            "line_group_id": item.line_group_id,
+            "group_name": item.group_name,
+            "picture_url": item.picture_url,
+            "last_event_type": item.last_event_type,
+            "last_seen_at": item.last_seen_at,
+            "registered": item.line_group_id in mappings,
+            "mapping_id": mappings[item.line_group_id].id if item.line_group_id in mappings else None,
+            "group_type": mappings[item.line_group_id].group_type if item.line_group_id in mappings else None,
+            "hospital_id": mappings[item.line_group_id].hospital_id if item.line_group_id in mappings else None,
+            "created_at": item.created_at,
+            "updated_at": item.updated_at,
+        })
+        for item in discovered
+    ]
+
+
 @router.post("/line-groups", response_model=LineGroupView, status_code=201, tags=["line"])
 def create_line_group(request: LineGroupCreate, db: Db, admin: AdminUser) -> LineGroupMapping:
     group_type = request.group_type.upper()
@@ -1022,8 +1052,32 @@ async def line_webhook(
             payload_hash=hashlib.sha256(str(event).encode()).hexdigest(),
             processed_at=datetime.now(UTC),
         ))
+        source = event.get("source", {})
+        group_id = source.get("groupId") if source.get("type") == "group" else None
+        if group_id:
+            now = datetime.now(UTC)
+            discovered = db.scalar(select(DiscoveredLineGroup).where(
+                DiscoveredLineGroup.line_group_id == group_id
+            ))
+            if discovered is None:
+                summary = fetch_line_group_summary(settings, group_id)
+                discovered = DiscoveredLineGroup(
+                    line_group_id=group_id,
+                    group_name=summary.group_name if summary else None,
+                    picture_url=summary.picture_url if summary else None,
+                    last_event_type=event.get("type"),
+                    last_seen_at=now,
+                )
+                db.add(discovered)
+            else:
+                if not discovered.group_name:
+                    summary = fetch_line_group_summary(settings, group_id)
+                    if summary:
+                        discovered.group_name = summary.group_name
+                        discovered.picture_url = summary.picture_url
+                discovered.last_event_type = event.get("type")
+                discovered.last_seen_at = now
         if event.get("type") == "postback":
-            group_id = event.get("source", {}).get("groupId")
             parameters = parse_qs(event.get("postback", {}).get("data", ""))
             action = parameters.get("action", [None])[0]
             token = parameters.get("token", [None])[0]
@@ -1049,8 +1103,6 @@ async def line_webhook(
                 except (AppointmentError, ValueError) as exc:
                     action_results.append({"event_id": event_id, "result": f"REJECTED: {exc}"})
         elif event.get("type") == "message" and event.get("message", {}).get("type") == "text":
-            source = event.get("source", {})
-            group_id = source.get("groupId") if source.get("type") == "group" else None
             mapping = db.scalar(select(LineGroupMapping).where(
                 LineGroupMapping.line_group_id == group_id,
                 bool_filter(LineGroupMapping.active, True),

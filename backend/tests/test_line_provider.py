@@ -13,6 +13,10 @@ class FakeClient:
         self.calls.append((args, kwargs))
         return self.response
 
+    def get(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.response
+
 
 def test_line_provider_defaults_to_mock_without_token() -> None:
     assert isinstance(build_line_provider(Settings()), MockLineProvider)
@@ -32,3 +36,15 @@ def test_line_provider_returns_safe_error_for_api_failure() -> None:
     result = LineMessagingApiProvider(Settings(line_channel_access_token="token"), client=client).push("group-1", {})
     assert result.accepted is False
     assert "429" in result.error
+
+
+def test_line_provider_resolves_group_name() -> None:
+    response = SimpleNamespace(
+        status_code=200,
+        json=lambda: {"groupId": "group-1", "groupName": "ทีมช่าง PM", "pictureUrl": "https://example.test/group.jpg"},
+    )
+    client = FakeClient(response)
+    result = LineMessagingApiProvider(Settings(line_channel_access_token="token"), client=client).get_group_summary("group-1")
+    assert result is not None
+    assert result.group_name == "ทีมช่าง PM"
+    assert client.calls[0][0][0].endswith("/group/group-1/summary")

@@ -245,6 +245,15 @@ class LineGroupMapping(IdMixin, TimestampMixin, VersionMixin, Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class DiscoveredLineGroup(IdMixin, TimestampMixin, Base):
+    __tablename__ = "discovered_line_groups"
+    line_group_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    group_name: Mapped[str | None] = mapped_column(Unicode(255))
+    picture_url: Mapped[str | None] = mapped_column(String(1000))
+    last_event_type: Mapped[str | None] = mapped_column(String(50))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class WebhookEvent(IdMixin, TimestampMixin, Base):
     __tablename__ = "webhook_events"
     provider_event_id: Mapped[str] = mapped_column(String(255), unique=True)

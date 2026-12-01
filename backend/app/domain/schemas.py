@@ -403,3 +403,18 @@ class LineGroupView(LineGroupCreate, ORMModel):
     created_at: datetime
     updated_at: datetime
 
+
+class DiscoveredLineGroupView(ORMModel):
+    id: uuid.UUID
+    line_group_id: str
+    group_name: str | None
+    picture_url: str | None
+    last_event_type: str | None
+    last_seen_at: datetime
+    registered: bool
+    mapping_id: uuid.UUID | None = None
+    group_type: str | None = None
+    hospital_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+

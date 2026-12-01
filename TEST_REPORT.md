@@ -226,3 +226,11 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - Regression test สร้างแผน Chiller 4 รอบในเดือน 2, 5, 8, 11 โดยไม่มี Appointment และยืนยันว่ากราฟ/รายการแผนแสดงครบ
 - Backend tests ผ่าน 69 tests, Ruff ผ่าน และ Frontend production build ผ่าน
 
+# ผลทดสอบ 1 ธันวาคม 2569 — LINE group discovery
+
+- Backend regression ผ่าน 70 รายการบนฐานทดสอบ SQLite
+- Ruff ผ่าน ไม่มี lint error
+- Frontend TypeScript และ production build ผ่าน
+- ทดสอบ LINE provider ดึงชื่อกลุ่มจาก Group Summary API และทดสอบ webhook บันทึกกลุ่มที่ตรวจพบแล้ว
+- ชุด SQL Server บน Cloud รันไม่ได้เพราะไม่มี Microsoft ODBC Driver 18; ต้องรัน `python -m alembic upgrade head` และ UAT ซ้ำบนเครื่อง Windows ที่มี SQL Server
+

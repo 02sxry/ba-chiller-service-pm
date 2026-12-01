@@ -145,3 +145,10 @@ Operational integration milestone: Google provider adapter และ container b
 
 Milestone: `core domain, SQL Server workflow, Thai dashboard` ตรวจ hash ปัจจุบันด้วย `git rev-parse HEAD`
 
+# อัปเดต 1 ธันวาคม 2569 — ค้นพบกลุ่ม LINE อัตโนมัติ
+
+- Webhook ที่ผ่านการตรวจลายเซ็นแล้วจะบันทึก Group ID ที่พบและดึงชื่อ/รูปกลุ่มจาก LINE Messaging API
+- หน้า “กลุ่ม LINE” แสดงกลุ่มใหม่โดยอัตโนมัติทุก 10 วินาที ให้ Admin เลือกประเภทกลุ่มและโรงพยาบาลก่อนอนุญาต
+- กลุ่มที่เพิ่งพบยังไม่มีสิทธิ์รับหรือส่งข้อมูลจนกว่า Admin ลงทะเบียน ลดความเสี่ยงจากการเชิญบอทผิดกลุ่ม
+- เพิ่ม migration `c3d4e5f60718_discover_line_groups.py` สำหรับ SQL Server
+

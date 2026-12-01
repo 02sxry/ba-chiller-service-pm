@@ -24,6 +24,13 @@ class ProviderResult:
     error: str | None = None
 
 
+@dataclass
+class LineGroupSummary:
+    group_id: str
+    group_name: str | None = None
+    picture_url: str | None = None
+
+
 class LineQuestionIntent(StrEnum):
     HELP = "HELP"
     APPOINTMENTS = "APPOINTMENTS"
@@ -74,6 +81,31 @@ class LineMessagingApiProvider:
             return ProviderResult(False, error=f"LINE API HTTP {response.status_code}: {response.text[:300]}")
         except httpx.HTTPError as exc:
             return ProviderResult(False, error=f"LINE API request failed: {type(exc).__name__}: {exc}")
+
+    def get_group_summary(self, group_id: str) -> LineGroupSummary | None:
+        try:
+            response = self.client.get(
+                f"https://api.line.me/v2/bot/group/{group_id}/summary",
+                headers={"Authorization": f"Bearer {self.access_token}"},
+            )
+            if not 200 <= response.status_code < 300:
+                return None
+            payload = response.json()
+            return LineGroupSummary(
+                group_id=group_id,
+                group_name=payload.get("groupName"),
+                picture_url=payload.get("pictureUrl"),
+            )
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+
+
+def fetch_line_group_summary(settings: Settings, group_id: str) -> LineGroupSummary | None:
+    """Resolve a verified webhook group without exposing credentials to the caller."""
+    if not settings.line_channel_access_token:
+        return None
+    with httpx.Client(timeout=5.0) as client:
+        return LineMessagingApiProvider(settings, client=client).get_group_summary(group_id)
 
 
 def build_line_provider(settings: Settings) -> LineProvider:

@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import create_access_token
 from app.domain.enums import PlanningMode, Role
-from app.domain.models import AnnualPlan, Equipment, Hospital, LineGroupMapping, NotificationJob, PMSlot, User
+from app.domain.models import AnnualPlan, DiscoveredLineGroup, Equipment, Hospital, LineGroupMapping, NotificationJob, PMSlot, User
 from app.main import app
 
 
@@ -52,6 +52,7 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
         with TestClient(app) as client:
             webhook = client.post("/api/v1/line/webhook", headers=webhook_headers, content=body)
             assert webhook.json()["actions"][0]["result"] == "TECHNICIAN_INTAKE_PARSED"
+            assert db.scalar(select(DiscoveredLineGroup).where(DiscoveredLineGroup.line_group_id == "uat-tech")) is not None
             assert client.post("/api/v1/line/webhook", headers=webhook_headers, content=body).json()["accepted_events"] == 0
             intake, = client.get("/api/v1/intakes", headers=headers).json()
             assert intake["raw_text"] == raw_text
