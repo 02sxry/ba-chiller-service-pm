@@ -1276,6 +1276,8 @@ export function AppointmentsPage({
   title?: string;
   status?: string;
 }) {
+  const client = useQueryClient()
+  const me = useQuery({ queryKey: ['current-user'], queryFn: () => api<{ role: string }>('/auth/me') })
   const query = useQuery({
     queryKey: ["appointments", status],
     queryFn: () =>
@@ -1297,13 +1299,17 @@ export function AppointmentsPage({
   );
   const [equipmentId, setEquipmentId] = useState("");
   const [hospitalId, setHospitalId] = useState("");
+  const [showArchive, setShowArchive] = useState(false)
+  const archive = useMutation({ mutationFn: (id: string) => api(`/appointments/${id}`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['appointments'] }); client.invalidateQueries({ queryKey: ['dashboard'] }); client.invalidateQueries({ queryKey: ['notifications'] }) } })
+  const remove = useMutation({ mutationFn: (id: string) => api(`/appointments/${id}/permanent`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['appointments'] }); client.invalidateQueries({ queryKey: ['dashboard'] }); client.invalidateQueries({ queryKey: ['intakes'] }) } })
   const visible = useMemo(
     () => query.data?.filter(
       (item) =>
+        (showArchive ? item.status === 'CANCELLED' : item.status !== 'CANCELLED') &&
         (!equipmentId || item.equipment_id === equipmentId) &&
         (!hospitalId || item.hospital_id === hospitalId),
     ) ?? [],
-    [query.data, equipmentId, hospitalId],
+    [query.data, equipmentId, hospitalId, showArchive],
   );
   return (
     <>
@@ -1311,8 +1317,9 @@ export function AppointmentsPage({
         <div>
           <p className="eyebrow">APPOINTMENT OPERATIONS</p>
           <h1>{title}</h1>
-          <p>เลือกดูเฉพาะโรงพยาบาลหรือเครื่องที่ต้องการได้</p>
+          <p>เลือกดูเฉพาะโรงพยาบาลหรือเครื่องที่ต้องการได้ นัดที่ยกเลิกจะอยู่ใน Archive</p>
         </div>
+        <button className="secondary" type="button" onClick={() => setShowArchive((value) => !value)}>{showArchive ? 'กลับไปรายการใช้งาน' : 'ดู Archive นัดหมาย'}</button>
       </section>
       <article className="panel table-panel">
         <div className="panel-header table-summary">
@@ -1366,6 +1373,7 @@ export function AppointmentsPage({
                 <th>รอบแผน</th>
                 <th>สถานะ</th>
                 <th>Revision</th>
+                {me.data?.role === 'ADMIN' && <th>จัดการ</th>}
               </tr>
             </thead>
             <tbody>
@@ -1402,11 +1410,13 @@ export function AppointmentsPage({
                     )}
                   </td>
                   <td>#{item.revision_number}</td>
+                  {me.data?.role === 'ADMIN' && <td>{item.status === 'CANCELLED' ? <button className="text-button" type="button" onClick={() => window.confirm(`ลบนัด ${item.reference} ถาวรใช่หรือไม่\n\nRevision, token และงานแจ้งเตือนของนัดนี้จะถูกลบ การลบย้อนกลับไม่ได้`) && remove.mutate(item.id)}>ลบถาวร</button> : <button className="text-button" type="button" onClick={() => window.confirm(`ยกเลิกนัด ${item.reference} และเก็บเข้า Archive ใช่หรือไม่`) && archive.mutate(item.id)}>ยกเลิก / Archive</button>}</td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {(archive.error || remove.error) && <div className="login-error">{(archive.error || remove.error)?.message}</div>}
         {visible.length === 0 && (
           <div className="empty-state">ยังไม่มีนัดหมายตามตัวกรอง</div>
         )}

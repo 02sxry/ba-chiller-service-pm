@@ -1,12 +1,17 @@
 from datetime import date
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core.db import get_db
+from app.core.security import create_access_token
 from app.domain.enums import AppointmentStatus, ChangeSource, PlanningMode, Role
 from app.domain.models import (
     ActionToken,
     AnnualPlan,
+    Appointment,
+    AppointmentRevision,
     Equipment,
     Hospital,
     LineGroupMapping,
@@ -15,6 +20,7 @@ from app.domain.models import (
     User,
 )
 from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest
+from app.main import app
 from app.services.appointments import AppointmentError, approve_appointment, confirm_appointment, technician_date_change
 
 
@@ -99,6 +105,42 @@ def test_duplicate_active_appointment_is_rejected(db) -> None:
     db.flush()
     with pytest.raises(AppointmentError, match="มีนัดอยู่แล้ว"):
         approve_appointment(db, request, admin)
+
+
+def test_appointment_must_be_archived_before_permanent_delete(db) -> None:
+    admin, hospital, equipment, slot = seed(db)
+    appointment, _ = approve_appointment(
+        db,
+        AppointmentApproveRequest(
+            pm_slot_id=slot.id,
+            scheduled_date=date(2027, 1, 15),
+            hospital_id=hospital.id,
+            equipment_id=equipment.id,
+            service_type="PM",
+            expected_slot_version=slot.version,
+        ),
+        admin,
+    )
+    db.flush()
+
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_db
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        with TestClient(app) as client:
+            assert client.delete(f"/api/v1/appointments/{appointment.id}/permanent", headers=headers).status_code == 409
+            archived = client.delete(f"/api/v1/appointments/{appointment.id}", headers=headers)
+            assert archived.status_code == 200
+            assert archived.json()["status"] == "CANCELLED"
+            deleted = client.delete(f"/api/v1/appointments/{appointment.id}/permanent", headers=headers)
+            assert deleted.status_code == 200, deleted.text
+        assert db.get(Appointment, appointment.id) is None
+        assert db.scalar(select(AppointmentRevision).where(AppointmentRevision.appointment_id == appointment.id)) is None
+        assert db.scalar(select(NotificationJob).where(NotificationJob.appointment_id == appointment.id)) is None
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_models_have_no_completed_status() -> None:

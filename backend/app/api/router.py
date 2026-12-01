@@ -15,6 +15,7 @@ from app.core.db import bool_filter, get_db, lock_query
 from app.core.security import AdminUser, CurrentUser, create_access_token, hash_password, verify_password
 from app.domain.enums import AppointmentStatus, IntakeState, NotificationStatus, Role, SyncStatus
 from app.domain.models import (
+    ActionToken,
     AnnualPlan,
     Appointment,
     AppointmentRevision,
@@ -28,6 +29,7 @@ from app.domain.models import (
     NextYearPlanDraft,
     NotificationJob,
     PMSlot,
+    RescheduleRequest,
     ScheduleIntake,
     SyncEvent,
     User,
@@ -1167,6 +1169,72 @@ def list_appointments(
             confirmed_date,
         ) in rows
     ]
+
+
+@router.delete("/appointments/{appointment_id}", response_model=AppointmentView, tags=["appointments"])
+def archive_appointment(appointment_id: uuid.UUID, db: Db, admin: AdminUser) -> Appointment:
+    appointment = db.get(Appointment, appointment_id)
+    if not appointment:
+        raise HTTPException(status_code=404, detail="ไม่พบนัดหมาย")
+    if appointment.status == AppointmentStatus.CANCELLED:
+        return appointment
+    old_status = appointment.status.value
+    appointment.status = AppointmentStatus.CANCELLED
+    pending_jobs = db.scalars(select(NotificationJob).where(
+        NotificationJob.appointment_id == appointment.id,
+        NotificationJob.status.in_([NotificationStatus.PENDING, NotificationStatus.SENDING]),
+    )).all()
+    for job in pending_jobs:
+        job.status = NotificationStatus.REVIEW_REQUIRED
+        job.last_error = "นัดหมายถูกยกเลิกและเก็บเข้า Archive"
+    record_audit(
+        db, actor=admin, action="APPOINTMENT_ARCHIVED", entity_type="appointment", entity_id=appointment.id,
+        old_values={"status": old_status}, new_values={"status": AppointmentStatus.CANCELLED.value},
+    )
+    db.commit()
+    db.refresh(appointment)
+    return appointment
+
+
+@router.delete("/appointments/{appointment_id}/permanent", response_model=AppointmentView, tags=["appointments"])
+def delete_appointment_permanently(appointment_id: uuid.UUID, db: Db, admin: AdminUser) -> Appointment:
+    appointment = db.get(Appointment, appointment_id)
+    if not appointment:
+        raise HTTPException(status_code=404, detail="ไม่พบนัดหมาย")
+    if appointment.status != AppointmentStatus.CANCELLED:
+        raise HTTPException(status_code=409, detail="ต้องยกเลิกและเก็บนัดหมายเข้า Archive ก่อนจึงจะลบถาวรได้")
+    response = appointment
+    revision_ids = list(db.scalars(select(AppointmentRevision.id).where(
+        AppointmentRevision.appointment_id == appointment.id
+    )).all())
+    for token in db.scalars(select(ActionToken).where(ActionToken.appointment_id == appointment.id)).all():
+        db.delete(token)
+    for request_row in db.scalars(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id)).all():
+        db.delete(request_row)
+    for job in db.scalars(select(NotificationJob).where(NotificationJob.appointment_id == appointment.id)).all():
+        db.delete(job)
+    # Make the originating technician row usable again after a mistaken appointment is removed.
+    for intake in db.scalars(select(ScheduleIntake)).all():
+        data = intake.parsed_data
+        items = list(data.get("items", [])) if isinstance(data.get("items"), list) else [data]
+        changed = False
+        for index, item in enumerate(items):
+            if item.get("appointment_id") == str(appointment.id):
+                items[index] = {key: value for key, value in item.items() if key != "appointment_id"}
+                changed = True
+        if changed:
+            intake.parsed_data = {**data, "items": items} if isinstance(data.get("items"), list) else items[0]
+            intake.state = IntakeState.READY_FOR_APPROVAL
+    appointment.current_revision_id = None
+    appointment.confirmed_revision_id = None
+    db.flush()
+    record_audit(
+        db, actor=admin, action="APPOINTMENT_DELETED", entity_type="appointment", entity_id=appointment.id,
+        old_values={"status": AppointmentStatus.CANCELLED.value, "revision_count": len(revision_ids)},
+    )
+    db.delete(appointment)
+    db.commit()
+    return response
 
 
 @router.post("/google-sync/hospitals", response_model=SyncEventView, tags=["google-sync"])
