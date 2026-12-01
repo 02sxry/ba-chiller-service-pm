@@ -434,7 +434,12 @@ class NotificationJobView(ORMModel):
     attempts: int
     last_error: str | None
     provider_message_id: str | None
+    message_text: str
     available_at: datetime
     created_at: datetime
     updated_at: datetime
+
+
+class NotificationMessageUpdate(BaseModel):
+    message_text: str = Field(min_length=1, max_length=4000)
 

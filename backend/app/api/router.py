@@ -61,6 +61,7 @@ from app.domain.schemas import (
     MatchHospitalDraftRequest,
     MatchSuggestion,
     NotificationJobView,
+    NotificationMessageUpdate,
     PlanApproveRequest,
     PlanPreviewRequest,
     PlanPreviewResponse,
@@ -78,7 +79,7 @@ from app.domain.schemas import (
 )
 from app.integrations.gemini import build_intent_provider
 from app.integrations.google import build_google_provider
-from app.integrations.line import LineQuestionIntent, fetch_line_group_summary, parse_line_question, verify_signature
+from app.integrations.line import LineQuestionIntent, fetch_line_group_summary, notification_message_text, parse_line_question, verify_signature
 from app.services.appointments import (
     AppointmentError,
     approve_appointment,
@@ -768,14 +769,62 @@ def list_notification_jobs(
     db: Db,
     _: AdminUser,
     limit: int = Query(default=100, ge=1, le=500),
-) -> list[NotificationJob]:
-    return list(db.scalars(
+) -> list[NotificationJobView]:
+    jobs = list(db.scalars(
         select(NotificationJob).order_by(NotificationJob.created_at.desc()).limit(limit)
     ).all())
+    return [NotificationJobView.model_validate({
+        "id": job.id,
+        "kind": job.kind,
+        "destination_id": job.destination_id,
+        "appointment_id": job.appointment_id,
+        "status": job.status,
+        "attempts": job.attempts,
+        "last_error": job.last_error,
+        "provider_message_id": job.provider_message_id,
+        "message_text": notification_message_text(job.kind, job.payload),
+        "available_at": job.available_at,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    }) for job in jobs]
+
+
+@router.patch("/notifications/{job_id}/message", response_model=NotificationJobView, tags=["notifications"])
+def update_notification_message(
+    job_id: uuid.UUID,
+    request: NotificationMessageUpdate,
+    db: Db,
+    admin: AdminUser,
+) -> NotificationJobView:
+    job = db.get(NotificationJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="ไม่พบงานแจ้งเตือน")
+    if job.status in {NotificationStatus.ACCEPTED, NotificationStatus.SENDING}:
+        raise HTTPException(status_code=409, detail="แก้ข้อความไม่ได้เพราะงานถูกส่งไปแล้ว")
+    old_message = notification_message_text(job.kind, job.payload)
+    job.payload = {**job.payload, "custom_message": request.message_text.strip()}
+    record_audit(
+        db,
+        actor=admin,
+        action="NOTIFICATION_MESSAGE_UPDATED",
+        entity_type="notification_job",
+        entity_id=job.id,
+        old_values={"message_text": old_message},
+        new_values={"message_text": request.message_text.strip()},
+    )
+    db.commit()
+    db.refresh(job)
+    return NotificationJobView.model_validate({
+        "id": job.id, "kind": job.kind, "destination_id": job.destination_id,
+        "appointment_id": job.appointment_id, "status": job.status, "attempts": job.attempts,
+        "last_error": job.last_error, "provider_message_id": job.provider_message_id,
+        "message_text": notification_message_text(job.kind, job.payload), "available_at": job.available_at,
+        "created_at": job.created_at, "updated_at": job.updated_at,
+    })
 
 
 @router.post("/notifications/{job_id}/retry", response_model=NotificationJobView, tags=["notifications"])
-def retry_notification_job(job_id: uuid.UUID, db: Db, admin: AdminUser) -> NotificationJob:
+def retry_notification_job(job_id: uuid.UUID, db: Db, admin: AdminUser) -> NotificationJobView:
     job = db.get(NotificationJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="ไม่พบงานแจ้งเตือน")
@@ -796,7 +845,13 @@ def retry_notification_job(job_id: uuid.UUID, db: Db, admin: AdminUser) -> Notif
     )
     db.commit()
     db.refresh(job)
-    return job
+    return NotificationJobView.model_validate({
+        "id": job.id, "kind": job.kind, "destination_id": job.destination_id,
+        "appointment_id": job.appointment_id, "status": job.status, "attempts": job.attempts,
+        "last_error": job.last_error, "provider_message_id": job.provider_message_id,
+        "message_text": notification_message_text(job.kind, job.payload), "available_at": job.available_at,
+        "created_at": job.created_at, "updated_at": job.updated_at,
+    })
 
 
 @router.post("/plans/preview", response_model=PlanPreviewResponse, tags=["planning"])

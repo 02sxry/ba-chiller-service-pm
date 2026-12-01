@@ -92,6 +92,13 @@ def test_admin_can_review_and_retry_blocked_notification(db) -> None:
         assert listed.status_code == 200
         listed_job = next(item for item in listed.json() if item["id"] == str(job.id))
         assert listed_job["last_error"] == job.last_error
+        updated = client.patch(
+            f"/api/v1/notifications/{job.id}/message",
+            headers=headers,
+            json={"message_text": "แก้ข้อความก่อนส่ง"},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["message_text"] == "แก้ข้อความก่อนส่ง"
         retried = client.post(f"/api/v1/notifications/{job.id}/retry", headers=headers)
         assert retried.status_code == 200
         assert retried.json()["status"] == "PENDING"

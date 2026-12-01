@@ -33,7 +33,7 @@ def process_once() -> int:
                 job.status = NotificationStatus.REVIEW_REQUIRED
                 job.last_error = "ปลายทางไม่อยู่ใน allowlist"
                 continue
-            message = build_text_message(job.payload["text"]) if job.kind == "LINE_TEXT_REPLY" else build_flex_message(job.kind, job.payload)
+            message = build_text_message(job.payload.get("custom_message") or job.payload["text"]) if job.kind == "LINE_TEXT_REPLY" else build_flex_message(job.kind, job.payload)
             result = provider.push(job.destination_id, message)
             if result.accepted:
                 job.status = NotificationStatus.ACCEPTED

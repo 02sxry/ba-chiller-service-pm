@@ -119,7 +119,13 @@ def build_flex_message(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     date_text = f"{date_value.day:02d}/{date_value.month:02d}/{(date_value.year + 543) % 100:02d}"
     action_data = payload.get("actions") or {}
     title = "ข้อเสนอนัดหมาย PM" if kind == "APPOINTMENT_PROPOSAL" else "แจ้งเปลี่ยนวันนัดหมาย"
-    if kind == "APPOINTMENT_PROPOSAL":
+    custom_message = payload.get("custom_message")
+    if custom_message:
+        body_contents = [
+            {"type": "text", "text": str(custom_message)[:4000], "weight": "bold", "size": "md", "color": "#0D756D", "wrap": True},
+            {"type": "text", "text": f"อ้างอิง: {payload['appointment_id'][:8].upper()}", "size": "xs", "color": "#8899AA", "margin": "md"},
+        ]
+    elif kind == "APPOINTMENT_PROPOSAL":
         service_type = payload.get("service_type", "PM")
         equipment_name = payload.get("equipment_name") or "Chiller"
         location = payload.get("room_location") or "สถานที่ติดตั้ง"
@@ -156,6 +162,22 @@ def build_flex_message(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     if buttons:
         bubble["footer"] = {"type": "box", "layout": "vertical", "spacing": "sm", "contents": buttons}
     return {"type": "flex", "altText": f"{title} วันที่ {date_text}", "contents": bubble}
+
+
+def notification_message_text(kind: str, payload: dict[str, Any]) -> str:
+    if payload.get("custom_message"):
+        return str(payload["custom_message"])
+    if kind == "LINE_TEXT_REPLY":
+        return str(payload.get("text", ""))
+    date_value = date.fromisoformat(payload["scheduled_date"])
+    date_text = f"{date_value.day:02d}/{date_value.month:02d}/{(date_value.year + 543) % 100:02d}"
+    if kind == "APPOINTMENT_PROPOSAL":
+        return "\n".join([
+            f"ขออนุญาตแจ้งวันเข้า {payload.get('service_type', 'PM')} {payload.get('equipment_name') or 'Chiller'}",
+            f"{payload.get('room_location') or 'สถานที่ติดตั้ง'} - {date_text}",
+            "ไม่ทราบว่าสะดวกไหมครับ",
+        ])
+    return f"แจ้งเปลี่ยนวันนัดหมาย\nวันที่นัด: {date_text}\nประเภทบริการ: {payload.get('service_type', 'PM')}"
 
 
 def build_text_message(text: str) -> dict[str, Any]:

@@ -30,3 +30,20 @@ def test_line_text_message_is_bounded() -> None:
     message = build_text_message("x" * 6000)
     assert message["type"] == "text"
     assert len(message["text"]) == 5000
+
+
+def test_custom_proposal_message_keeps_confirmation_actions() -> None:
+    message = build_flex_message(
+        "APPOINTMENT_PROPOSAL",
+        {
+            "appointment_id": "12345678-0000-0000-0000-000000000000",
+            "scheduled_date": "2026-12-19",
+            "custom_message": "ข้อความที่ Admin แก้ไขก่อนส่ง",
+            "actions": {
+                "confirm": "action=confirm&token=one-time-token",
+                "reschedule": "action=reschedule&token=one-time-token",
+            },
+        },
+    )
+    assert message["contents"]["body"]["contents"][0]["text"] == "ข้อความที่ Admin แก้ไขก่อนส่ง"
+    assert [button["action"]["label"] for button in message["contents"]["footer"]["contents"]] == ["ยืนยันนัดหมาย", "ขอเลื่อนนัด"]
