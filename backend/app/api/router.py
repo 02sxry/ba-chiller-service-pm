@@ -59,6 +59,7 @@ from app.domain.schemas import (
     LineGroupView,
     LoginRequest,
     MatchHospitalDraftRequest,
+    MatchSuggestion,
     PlanApproveRequest,
     PlanPreviewRequest,
     PlanPreviewResponse,
@@ -94,7 +95,7 @@ from app.services.drafts import (
 )
 from app.services.google_sync import SyncError, process_hospital_submission, process_outbound_event
 from app.services.intake import create_text_intake, parse_excel
-from app.services.matching import recommend_slots
+from app.services.matching import match_equipment, match_hospitals, recommend_slots
 from app.services.planning import (
     THAI_MONTHS,
     PlanningError,
@@ -792,6 +793,21 @@ def slot_recommendations(
     db: Db, _: AdminUser, equipment_id: uuid.UUID, proposed_date: datetime
 ) -> list[dict]:
     return recommend_slots(db, equipment_id, proposed_date.date())
+
+
+@router.get("/matching/hospitals", response_model=list[MatchSuggestion], tags=["matching"])
+def hospital_match_suggestions(db: Db, _: AdminUser, text: str = Query(min_length=1, max_length=255)) -> list[dict]:
+    return [item.__dict__ for item in match_hospitals(db, text)]
+
+
+@router.get("/matching/equipment", response_model=list[MatchSuggestion], tags=["matching"])
+def equipment_match_suggestions(
+    db: Db,
+    _: AdminUser,
+    hospital_id: uuid.UUID,
+    text: str = Query(min_length=1, max_length=255),
+) -> list[dict]:
+    return [item.__dict__ for item in match_equipment(db, hospital_id, text)]
 
 
 @router.post("/appointments/approve", response_model=AppointmentView, status_code=201, tags=["appointments"])

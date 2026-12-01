@@ -17,6 +17,19 @@ def test_parse_buddhist_era_line_message() -> None:
     assert parsed.ambiguous is False
 
 
+def test_two_digit_year_is_always_abbreviated_buddhist_year() -> None:
+    received_at = datetime(2026, 11, 23, tzinfo=UTC)
+    assert parse_line_text("test 12/12/69", received_at).proposed_date == date(2026, 12, 12)
+    assert parse_line_text("test 12/12/70", received_at).proposed_date == date(2027, 12, 12)
+    assert parse_line_text("test 12/12/2569", received_at).proposed_date == date(2026, 12, 12)
+    assert parse_line_text("test 12/12/2026", received_at).proposed_date == date(2026, 12, 12)
+
+
+def test_three_digit_year_is_not_accepted_as_a_year() -> None:
+    parsed = parse_line_text("test 12/12/769", datetime(2026, 11, 23, tzinfo=UTC))
+    assert parsed.proposed_date is None
+
+
 def test_parse_named_thai_month() -> None:
     parsed = parse_line_text(
         "20 พฤษภาคม 2570 เข้า PM โรงพยาบาล A เครื่อง Chiller 1",

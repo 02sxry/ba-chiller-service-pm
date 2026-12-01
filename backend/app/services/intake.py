@@ -32,13 +32,15 @@ def normalize_year(year: int) -> int:
     if year >= 2400:
         return year - 543
     if year < 100:
-        return year + (2000 if year < 70 else 1900)
+        # Technician messages use the final two digits of the Buddhist year:
+        # 69 = 2569 = 2026, 70 = 2570 = 2027.
+        return year + 1957
     return year
 
 
 def _short_pattern_year(year_text: str) -> int:
     # In the technician shorthand, two digits denote an abbreviated Buddhist year.
-    return int(year_text) + 1957 if len(year_text) == 2 else normalize_year(int(year_text))
+    return normalize_year(int(year_text))
 
 
 def _infer_year(day: int, month: int, received_at: datetime) -> int:
@@ -58,7 +60,7 @@ def parse_thai_date(
     bangkok = received_at.astimezone(ZoneInfo("Asia/Bangkok"))
     if "พรุ่งนี้" in text:
         return (bangkok + timedelta(days=1)).date(), False
-    numeric = re.search(r"(?<!\d)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?!\d)", text)
+    numeric = re.search(r"(?<!\d)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?(?!\d|[/-]\d)", text)
     if numeric:
         day_text, month_text, year_text = numeric.groups()
         day, month = int(day_text), int(month_text)
@@ -71,7 +73,7 @@ def parse_thai_date(
         except ValueError:
             return None, True
     month_pattern = "|".join(sorted((re.escape(name) for name in THAI_MONTH_NAMES), key=len, reverse=True))
-    named = re.search(rf"(?<!\d)(\d{{1,2}})\s*({month_pattern})(?:\s*(\d{{2,4}}))?(?!\d)", text)
+    named = re.search(rf"(?<!\d)(\d{{1,2}})\s*({month_pattern})(?:\s*(\d{{2}}|\d{{4}}))?(?!\d)", text)
     if named:
         day_text, month_name, year_text = named.groups()
         day = int(day_text)
@@ -149,7 +151,7 @@ def _parse_technician_note_line(text: str) -> ParsedSchedule | None:
 
 def _parse_technician_compact_line(text: str, received_at: datetime) -> ParsedSchedule | None:
     """Parse ``ขอนแก่นXstrahl 26/12`` without a hash or separating space."""
-    date_match = re.search(r"(?<!\d)(\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\s*$", text)
+    date_match = re.search(r"(?<!\d)(\d{1,2}[/-]\d{1,2}(?:[/-](?:\d{2}|\d{4}))?)\s*$", text)
     if not date_match:
         return None
     details = text[:date_match.start()].strip()

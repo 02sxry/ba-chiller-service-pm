@@ -174,6 +174,12 @@ class SlotRecommendation(BaseModel):
     has_appointment: bool
 
 
+class MatchSuggestion(BaseModel):
+    record_id: uuid.UUID
+    label: str
+    score: int
+
+
 class AppointmentApproveRequest(BaseModel):
     pm_slot_id: uuid.UUID
     scheduled_date: date

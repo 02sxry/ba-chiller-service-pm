@@ -2,12 +2,23 @@ import base64
 import hashlib
 import hmac
 
+from app.domain.models import Hospital, HospitalAlias
 from app.integrations.line import build_flex_message, verify_signature
-from app.services.matching import circular_month_distance, normalize_name
+from app.services.matching import circular_month_distance, match_hospitals, normalize_name
 
 
 def test_hospital_normalization() -> None:
     assert normalize_name(" รพ. กรุงเทพ-เหนือ ") == normalize_name("โรงพยาบาลกรุงเทพ เหนือ")
+
+
+def test_hospital_alias_is_selected_as_best_match(db) -> None:
+    hospital = Hospital(hospital_code="MATCH-H1", hospital_name="ศูนย์การแพทย์ภาคอีสาน")
+    hospital.aliases.append(HospitalAlias(alias="นามแฝงทดสอบเฉพาะ", normalized_alias="นามแฝงทดสอบเฉพาะ"))
+    db.add(hospital)
+    db.flush()
+    best = match_hospitals(db, "นามแฝงทดสอบเฉพาะ")[0]
+    assert best.record_id == hospital.id
+    assert best.score == 100
 
 
 def test_circular_month_distance() -> None:

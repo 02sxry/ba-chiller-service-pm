@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, CalendarCheck2, CircleCheckBig, Clock3, Layers3, RefreshCcw, Wrench } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Metrics } from './lib/api'
 import { getBangkokDate } from './lib/date'
 
@@ -1414,6 +1414,7 @@ export function AppointmentsPage({
 type IntakeItem = { hospital_text?: string | null; equipment_text?: string | null; proposed_date?: string | null; notes?: string | null; appointment_id?: string }
 type Intake = { id: string; source_event_id: string; raw_text: string | null; parsed_data: IntakeItem & { items?: IntakeItem[] }; state: string; validation_errors: string[] }
 type IntakeSelection = { intakeId: string; index: number; item: IntakeItem }
+type MatchSuggestion = { record_id: string; label: string; score: number }
 
 function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelection; onSuccess: () => void }) {
   const [hospitalId, setHospitalId] = useState('')
@@ -1424,12 +1425,30 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   const equipment = useQuery({ queryKey: ['equipment'], queryFn: () => api<Equipment[]>('/equipment') })
   const slots = useQuery({ queryKey: ['slots'], queryFn: () => api<Slot[]>('/slots') })
   const appointments = useQuery({ queryKey: ['appointments', undefined], queryFn: () => api<AppointmentSummary[]>('/appointments') })
+  const hospitalMatches = useQuery({
+    queryKey: ['matching', 'hospitals', selection.item.hospital_text],
+    queryFn: () => api<MatchSuggestion[]>(`/matching/hospitals?text=${encodeURIComponent(selection.item.hospital_text || '')}`),
+    enabled: Boolean(selection.item.hospital_text),
+  })
+  const equipmentMatches = useQuery({
+    queryKey: ['matching', 'equipment', hospitalId, selection.item.equipment_text],
+    queryFn: () => api<MatchSuggestion[]>(`/matching/equipment?hospital_id=${hospitalId}&text=${encodeURIComponent(selection.item.equipment_text || '')}`),
+    enabled: Boolean(hospitalId && selection.item.equipment_text),
+  })
   const occupiedSlots = useMemo(
     () => new Set(appointments.data?.map((appointment) => appointment.pm_slot_id)),
     [appointments.data],
   )
   const availableSlots = slots.data?.filter((slot) => slot.equipment_id === equipmentId && !occupiedSlots.has(slot.id)) ?? []
   const selectedSlot = availableSlots.find((slot) => slot.id === slotId)
+  useEffect(() => {
+    const best = hospitalMatches.data?.[0]
+    if (!hospitalId && best && best.score >= 80) setHospitalId(best.record_id)
+  }, [hospitalMatches.data, hospitalId])
+  useEffect(() => {
+    const best = equipmentMatches.data?.[0]
+    if (!equipmentId && best && best.score >= 70) setEquipmentId(best.record_id)
+  }, [equipmentMatches.data, equipmentId])
   const approve = useMutation({
     mutationFn: () => api(`/intakes/${selection.intakeId}/items/${selection.index}/approve`, {
       method: 'POST',
@@ -1454,6 +1473,7 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   }}>
     <h2>ตรวจข้อมูลและอนุมัตินัด</h2>
     <p>{selection.item.notes || [selection.item.hospital_text, selection.item.equipment_text].filter(Boolean).join(' · ')}</p>
+    {hospitalMatches.data?.[0] && <p className="scope-note">จับคู่โรงพยาบาล: {hospitalMatches.data[0].label} ({hospitalMatches.data[0].score}%)</p>}
     <label>โรงพยาบาล<select required value={hospitalId} onChange={(event) => {
       setHospitalId(event.target.value)
       setEquipmentId('')

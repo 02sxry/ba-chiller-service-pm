@@ -234,3 +234,10 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - ทดสอบ LINE provider ดึงชื่อกลุ่มจาก Group Summary API และทดสอบ webhook บันทึกกลุ่มที่ตรวจพบแล้ว
 - ชุด SQL Server บน Cloud รันไม่ได้เพราะไม่มี Microsoft ODBC Driver 18; ต้องรัน `python -m alembic upgrade head` และ UAT ซ้ำบนเครื่อง Windows ที่มี SQL Server
 
+# ผลทดสอบ 1 ธันวาคม 2569 — วันที่และการจับคู่ข้อมูลช่าง
+
+- Backend regression ผ่าน 73 รายการบนฐานทดสอบ SQLite
+- ยืนยัน `12/12/69 → 2026-12-12`, `12/12/70 → 2027-12-12`, พ.ศ. 4 หลักและ ค.ศ. 4 หลัก
+- ยืนยันว่าปี 3 หลักไม่ถูกตีความเป็นวันที่ และ alias โรงพยาบาลถูกจัดเป็นผลจับคู่อันดับแรก 100%
+- Ruff และ Frontend production build ผ่าน
+
