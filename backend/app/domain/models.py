@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -273,7 +273,13 @@ class NotificationJob(IdMixin, TimestampMixin, VersionMixin, Base):
         Enum(NotificationStatus, name="notification_status"), default=NotificationStatus.PENDING
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Write queue timestamps from the application in UTC. SQL Server's
+    # CURRENT_TIMESTAMP follows the host timezone and can delay the worker.
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
     last_error: Mapped[str | None] = mapped_column(UnicodeText)
     provider_message_id: Mapped[str | None] = mapped_column(String(255))
 

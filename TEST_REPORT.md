@@ -271,3 +271,8 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - ทดสอบยกเลิก/Archive แล้วลบถาวรสำเร็จ
 - ยืนยันว่า appointment revision และ notification job ที่อ้างถึงนัดถูกลบตาม ไม่เหลือ foreign-key ค้าง
 
+# ผลทดสอบ 1 ธันวาคม 2569 — งาน LINE ค้าง PENDING
+
+- ทดสอบปลดงาน `REVIEW_REQUIRED → PENDING` และกด “ส่งตอนนี้” ซ้ำขณะเป็น PENDING ได้
+- ยืนยันงานใหม่ใช้เวลา UTC จากแอป ไม่รอคลาดเคลื่อนตาม timezone ของ SQL Server
+

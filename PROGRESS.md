@@ -190,3 +190,9 @@ Milestone: `core domain, SQL Server workflow, Thai dashboard` ตรวจ hash 
 - การ Archive หยุด notification ที่ยังรอส่ง ส่วนการลบถาวรลบ revision, action token, reschedule request และ notification job ตามลำดับ
 - หากนัดสร้างจากตารางช่าง การลบถาวรจะคืนรายการนั้นกลับมาอนุมัติใหม่ได้
 
+# อัปเดต 1 ธันวาคม 2569 — แก้งาน LINE ค้าง PENDING
+
+- แก้เวลาเริ่มส่ง notification ให้แอปบันทึกเป็น UTC โดยตรง ป้องกัน SQL Server บันทึกเวลาท้องถิ่นแล้ว Worker มองว่าเป็นงานในอนาคต
+- หน้า “งานส่ง LINE” แสดงปุ่ม “ส่งตอนนี้” สำหรับงาน PENDING เพื่อปลดงานเดิมที่ค้างโดยไม่ต้องแก้ฐานข้อมูล
+- API ส่งซ้ำรองรับ PENDING, FAILED และ REVIEW_REQUIRED โดยตั้งเวลาเริ่มงานใหม่เป็นเวลาปัจจุบัน
+

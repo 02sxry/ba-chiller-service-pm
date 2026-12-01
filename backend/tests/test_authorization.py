@@ -103,6 +103,9 @@ def test_admin_can_review_and_retry_blocked_notification(db) -> None:
         assert retried.status_code == 200
         assert retried.json()["status"] == "PENDING"
         assert retried.json()["last_error"] is None
+        retried_pending = client.post(f"/api/v1/notifications/{job.id}/retry", headers=headers)
+        assert retried_pending.status_code == 200
+        assert retried_pending.json()["status"] == "PENDING"
     finally:
         app.dependency_overrides.clear()
 

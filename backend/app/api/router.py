@@ -831,8 +831,12 @@ def retry_notification_job(job_id: uuid.UUID, db: Db, admin: AdminUser) -> Notif
     job = db.get(NotificationJob, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="ไม่พบงานแจ้งเตือน")
-    if job.status not in {NotificationStatus.FAILED, NotificationStatus.REVIEW_REQUIRED}:
-        raise HTTPException(status_code=409, detail="ส่งซ้ำได้เฉพาะงานที่ล้มเหลวหรือรอตรวจสอบ")
+    if job.status not in {
+        NotificationStatus.PENDING,
+        NotificationStatus.FAILED,
+        NotificationStatus.REVIEW_REQUIRED,
+    }:
+        raise HTTPException(status_code=409, detail="ส่งตอนนี้ได้เฉพาะงานที่รอส่ง ล้มเหลว หรือรอตรวจสอบ")
     old_status = job.status.value
     job.status = NotificationStatus.PENDING
     job.last_error = None
