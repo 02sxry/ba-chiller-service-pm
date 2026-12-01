@@ -1596,6 +1596,17 @@ export function LineGroupsPage() {
   </>
 }
 
+type NotificationJob = { id: string; kind: string; destination_id: string; appointment_id: string | null; status: string; attempts: number; last_error: string | null; provider_message_id: string | null; created_at: string }
+export function NotificationJobsPage() {
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['notifications'], queryFn: () => api<NotificationJob[]>('/notifications'), refetchInterval: 5_000 })
+  const retry = useMutation({
+    mutationFn: (id: string) => api<NotificationJob>(`/notifications/${id}/retry`, { method: 'POST' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['notifications'] }),
+  })
+  return <><section className="page-heading"><div><p className="eyebrow">LINE OUTBOX</p><h1>งานส่ง LINE</h1><p>ตรวจว่างานถูกส่ง ยังค้าง หรือต้องแก้การตั้งค่าก่อนส่งซ้ำ</p></div><button className="secondary" onClick={() => query.refetch()}><RefreshCcw size={16} /> ตรวจอีกครั้ง</button></section><article className="panel"><div className="panel-header"><h2>รายการส่งข้อความ</h2><RecordCount total={query.data?.length} label="งาน" fetching={query.isFetching} /></div>{query.isError && <div className="login-error">{query.error.message}</div>}<div className="data-list">{query.data?.map((job) => <div key={job.id}><span className="code-chip">{job.kind}</span><p><strong>{job.status}</strong><small>{job.last_error || (job.provider_message_id ? `LINE รับงานแล้ว · ${job.provider_message_id}` : `พยายาม ${job.attempts} ครั้ง`)}</small></p><i className={job.status === 'ACCEPTED' ? 'active-state' : ''}>{new Date(job.created_at).toLocaleString('th-TH')}</i>{['FAILED', 'REVIEW_REQUIRED'].includes(job.status) && <button className="text-button" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>ส่งซ้ำ</button>}</div>)}{query.data?.length === 0 && <div className="empty-state">ยังไม่มีงานส่ง LINE</div>}</div>{retry.error && <div className="login-error">{retry.error.message}</div>}</article></>
+}
+
 export function ReportsPage() {
   const currentYear = getBangkokDate().year
   const [year, setYear] = useState(() => getBangkokDate().year)

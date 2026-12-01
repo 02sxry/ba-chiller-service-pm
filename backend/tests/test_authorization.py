@@ -1,12 +1,13 @@
 import uuid
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, true
 
 from app.core.db import get_db
 from app.core.security import create_access_token
-from app.domain.enums import AppointmentStatus, PlanningMode, Role
-from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, NextYearPlanDraft, PMSlot, User
+from app.domain.enums import AppointmentStatus, NotificationStatus, PlanningMode, Role
+from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, NextYearPlanDraft, NotificationJob, PMSlot, User
 from app.main import app
 
 
@@ -66,6 +67,35 @@ def test_admin_can_create_hospital(db) -> None:
         assert hospital["hospital_name"] == "โรงพยาบาลมีสิทธิ์"
         event = db.scalar(select(AuditLog).where(AuditLog.entity_id == uuid.UUID(hospital["id"])))
         assert event.new_values["hospital_name"] == hospital["hospital_name"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_admin_can_review_and_retry_blocked_notification(db) -> None:
+    admin = make_user(db, "admin-notification@example.com", Role.ADMIN)
+    job = NotificationJob(
+        idempotency_key="test-blocked-notification",
+        kind="LINE_TEXT_REPLY",
+        destination_id="line-group-test",
+        payload={"text": "ทดสอบ"},
+        status=NotificationStatus.REVIEW_REQUIRED,
+        attempts=1,
+        available_at=datetime.now(UTC),
+        last_error="การส่ง notification ถูกปิดตามค่าเริ่มต้น",
+    )
+    db.add(job)
+    db.flush()
+    client = client_for(db)
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        listed = client.get("/api/v1/notifications", headers=headers)
+        assert listed.status_code == 200
+        listed_job = next(item for item in listed.json() if item["id"] == str(job.id))
+        assert listed_job["last_error"] == job.last_error
+        retried = client.post(f"/api/v1/notifications/{job.id}/retry", headers=headers)
+        assert retried.status_code == 200
+        assert retried.json()["status"] == "PENDING"
+        assert retried.json()["last_error"] is None
     finally:
         app.dependency_overrides.clear()
 

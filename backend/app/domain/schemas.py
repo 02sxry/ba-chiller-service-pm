@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.domain.enums import AppointmentStatus, ChangeSource, DraftStatus, DraftType, PlanningMode, Role, SyncStatus
+from app.domain.enums import AppointmentStatus, ChangeSource, DraftStatus, DraftType, NotificationStatus, PlanningMode, Role, SyncStatus
 
 
 class ORMModel(BaseModel):
@@ -421,6 +421,20 @@ class DiscoveredLineGroupView(ORMModel):
     mapping_id: uuid.UUID | None = None
     group_type: str | None = None
     hospital_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class NotificationJobView(ORMModel):
+    id: uuid.UUID
+    kind: str
+    destination_id: str
+    appointment_id: uuid.UUID | None
+    status: NotificationStatus
+    attempts: int
+    last_error: str | None
+    provider_message_id: str | None
+    available_at: datetime
     created_at: datetime
     updated_at: datetime
 

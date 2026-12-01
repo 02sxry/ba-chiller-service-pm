@@ -60,6 +60,7 @@ from app.domain.schemas import (
     LoginRequest,
     MatchHospitalDraftRequest,
     MatchSuggestion,
+    NotificationJobView,
     PlanApproveRequest,
     PlanPreviewRequest,
     PlanPreviewResponse,
@@ -675,6 +676,42 @@ def create_line_group(request: LineGroupCreate, db: Db, admin: AdminUser) -> Lin
     db.commit()
     db.refresh(mapping)
     return mapping
+
+
+@router.get("/notifications", response_model=list[NotificationJobView], tags=["notifications"])
+def list_notification_jobs(
+    db: Db,
+    _: AdminUser,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[NotificationJob]:
+    return list(db.scalars(
+        select(NotificationJob).order_by(NotificationJob.created_at.desc()).limit(limit)
+    ).all())
+
+
+@router.post("/notifications/{job_id}/retry", response_model=NotificationJobView, tags=["notifications"])
+def retry_notification_job(job_id: uuid.UUID, db: Db, admin: AdminUser) -> NotificationJob:
+    job = db.get(NotificationJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="ไม่พบงานแจ้งเตือน")
+    if job.status not in {NotificationStatus.FAILED, NotificationStatus.REVIEW_REQUIRED}:
+        raise HTTPException(status_code=409, detail="ส่งซ้ำได้เฉพาะงานที่ล้มเหลวหรือรอตรวจสอบ")
+    old_status = job.status.value
+    job.status = NotificationStatus.PENDING
+    job.last_error = None
+    job.available_at = datetime.now(UTC)
+    record_audit(
+        db,
+        actor=admin,
+        action="NOTIFICATION_RETRY_REQUESTED",
+        entity_type="notification_job",
+        entity_id=job.id,
+        old_values={"status": old_status},
+        new_values={"status": NotificationStatus.PENDING.value},
+    )
+    db.commit()
+    db.refresh(job)
+    return job
 
 
 @router.post("/plans/preview", response_model=PlanPreviewResponse, tags=["planning"])

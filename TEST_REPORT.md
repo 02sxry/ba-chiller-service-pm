@@ -241,3 +241,9 @@ Docker build ครั้งแรกใน execution environment ติด prox
 - ยืนยันว่าปี 3 หลักไม่ถูกตีความเป็นวันที่ และ alias โรงพยาบาลถูกจัดเป็นผลจับคู่อันดับแรก 100%
 - Ruff และ Frontend production build ผ่าน
 
+# ผลทดสอบ 1 ธันวาคม 2569 — LINE notification outbox
+
+- หน้า Admin แสดงสถานะและสาเหตุของงานส่ง LINE พร้อมรีเฟรชทุก 5 วินาที
+- ทดสอบ API รายการงานและเปลี่ยน `REVIEW_REQUIRED → PENDING` ผ่านปุ่มส่งซ้ำ
+- ต้องเปิด Worker และเปลี่ยน kill switch ใน `.env` ก่อนส่งออก LINE จริง
+

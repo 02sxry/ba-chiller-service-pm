@@ -158,3 +158,9 @@ Milestone: `core domain, SQL Server workflow, Thai dashboard` ตรวจ hash 
 - รองรับเฉพาะ `dd/mm/yy` และ `dd/mm/yyyy`; ปี 3 หลักจะไม่ถูกแปลงเป็นวันที่ผิด ๆ
 - หน้าอนุมัติตารางช่างเรียก fuzzy matching จากชื่อโรงพยาบาลและ aliases แล้วเลือกโรงพยาบาล/อุปกรณ์ให้อัตโนมัติเมื่อคะแนนเชื่อมั่นถึงเกณฑ์
 
+# อัปเดต 1 ธันวาคม 2569 — ตรวจและส่ง LINE ซ้ำ
+
+- การสร้างนัดยังเลือกปลายทางจาก LINE group ประเภท `HOSPITAL` ที่ผูกกับโรงพยาบาลโดยตรง
+- เพิ่มหน้า “งานส่ง LINE” ให้ Admin เห็นสถานะ PENDING/ACCEPTED/FAILED/REVIEW_REQUIRED และสาเหตุที่ไม่ส่ง
+- งานที่ติด kill switch, ปิด notification หรือส่งล้มเหลว สามารถกด “ส่งซ้ำ” หลังแก้การตั้งค่าและเปิด Worker แล้ว
+

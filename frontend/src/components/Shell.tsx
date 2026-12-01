@@ -42,6 +42,7 @@ const navigationGroups: readonly { key: string; label: string; icon: LucideIcon;
   },
   {
     key: 'system', label: 'ระบบ', icon: Settings, items: [
+      ['งานส่ง LINE', '/notifications', Bell],
       ['ผู้ใช้งานและสิทธิ์', '/users', Users],
       ['ตั้งค่าและความพร้อม', '/settings', Settings],
     ],
