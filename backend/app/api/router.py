@@ -22,6 +22,7 @@ from app.domain.models import (
     DiscoveredLineGroup,
     Equipment,
     Hospital,
+    HospitalAlias,
     LineGroupMapping,
     MasterDataDraft,
     NextYearPlanDraft,
@@ -97,7 +98,7 @@ from app.services.drafts import (
 )
 from app.services.google_sync import SyncError, process_hospital_submission, process_outbound_event
 from app.services.intake import create_text_intake, parse_excel
-from app.services.matching import match_equipment, match_hospitals, recommend_slots
+from app.services.matching import match_equipment, match_hospitals, normalize_name, recommend_slots
 from app.services.planning import (
     THAI_MONTHS,
     PlanningError,
@@ -1017,6 +1018,25 @@ def approve_intake_item(
         raise HTTPException(status_code=409, detail="รายการนี้ผ่านการดำเนินการแล้ว")
     try:
         appointment, _ = approve_appointment(db, request, admin)
+        hospital_text = str(items[item_index].get("hospital_text") or "").strip()
+        normalized_alias = normalize_name(hospital_text)
+        hospital = db.get(Hospital, request.hospital_id)
+        if hospital_text and len(normalized_alias) >= 2 and hospital and normalized_alias != normalize_name(hospital.hospital_name):
+            existing_alias = db.scalar(select(HospitalAlias).where(HospitalAlias.normalized_alias == normalized_alias))
+            if not existing_alias:
+                db.add(HospitalAlias(
+                    hospital_id=hospital.id,
+                    alias=hospital_text,
+                    normalized_alias=normalized_alias,
+                ))
+                record_audit(
+                    db,
+                    actor=admin,
+                    action="HOSPITAL_ALIAS_LEARNED",
+                    entity_type="hospital",
+                    entity_id=hospital.id,
+                    new_values={"alias": hospital_text, "source": "technician_intake"},
+                )
         items[item_index] = {**items[item_index], "appointment_id": str(appointment.id)}
         intake.parsed_data = {**data, "items": items} if is_batch else items[0]
         if all(item.get("appointment_id") for item in items):

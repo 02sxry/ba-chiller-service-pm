@@ -1429,10 +1429,11 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   const equipment = useQuery({ queryKey: ['equipment'], queryFn: () => api<Equipment[]>('/equipment') })
   const slots = useQuery({ queryKey: ['slots'], queryFn: () => api<Slot[]>('/slots') })
   const appointments = useQuery({ queryKey: ['appointments', undefined], queryFn: () => api<AppointmentSummary[]>('/appointments') })
+  const hospitalMatchText = selection.item.hospital_text || selection.item.notes || ''
   const hospitalMatches = useQuery({
-    queryKey: ['matching', 'hospitals', selection.item.hospital_text],
-    queryFn: () => api<MatchSuggestion[]>(`/matching/hospitals?text=${encodeURIComponent(selection.item.hospital_text || '')}`),
-    enabled: Boolean(selection.item.hospital_text),
+    queryKey: ['matching', 'hospitals', hospitalMatchText],
+    queryFn: () => api<MatchSuggestion[]>(`/matching/hospitals?text=${encodeURIComponent(hospitalMatchText)}`),
+    enabled: Boolean(hospitalMatchText),
   })
   const equipmentMatches = useQuery({
     queryKey: ['matching', 'equipment', hospitalId, selection.item.equipment_text],
@@ -1447,7 +1448,9 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   const selectedSlot = availableSlots.find((slot) => slot.id === slotId)
   useEffect(() => {
     const best = hospitalMatches.data?.[0]
-    if (!hospitalId && best && best.score >= 80) setHospitalId(best.record_id)
+    const second = hospitalMatches.data?.[1]
+    const confident = best && best.score >= 65 && (best.score >= 85 || !second || best.score - second.score >= 8)
+    if (!hospitalId && confident) setHospitalId(best.record_id)
   }, [hospitalMatches.data, hospitalId])
   useEffect(() => {
     const best = equipmentMatches.data?.[0]
@@ -1477,7 +1480,7 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
   }}>
     <h2>ตรวจข้อมูลและอนุมัตินัด</h2>
     <p>{selection.item.notes || [selection.item.hospital_text, selection.item.equipment_text].filter(Boolean).join(' · ')}</p>
-    {hospitalMatches.data?.[0] && <p className="scope-note">จับคู่โรงพยาบาล: {hospitalMatches.data[0].label} ({hospitalMatches.data[0].score}%)</p>}
+    {hospitalMatches.data?.[0] && <div className="scope-note"><span>ระบบคาดว่า: <strong>{hospitalMatches.data[0].label}</strong> ({hospitalMatches.data[0].score}%)</span>{hospitalMatches.data.slice(0, 3).map((match) => <button type="button" className="text-button" key={match.record_id} onClick={() => { setHospitalId(match.record_id); setEquipmentId(''); setSlotId('') }}>{match.label} {match.score}%</button>)}</div>}
     <label>โรงพยาบาล<select required value={hospitalId} onChange={(event) => {
       setHospitalId(event.target.value)
       setEquipmentId('')

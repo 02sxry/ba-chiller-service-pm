@@ -21,6 +21,15 @@ def test_hospital_alias_is_selected_as_best_match(db) -> None:
     assert best.score == 100
 
 
+def test_hospital_typo_still_produces_confident_suggestion(db) -> None:
+    hospital = Hospital(hospital_code="MATCH-H2", hospital_name="โรงพยาบาลภูมิพลอดุลยเดช")
+    db.add(hospital)
+    db.flush()
+    best = match_hospitals(db, "ภูมพล")[0]
+    assert best.record_id == hospital.id
+    assert best.score >= 65
+
+
 def test_circular_month_distance() -> None:
     assert circular_month_distance(12, 1) == 1
     assert circular_month_distance(10, 1) == 3

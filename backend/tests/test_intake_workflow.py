@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import create_access_token
 from app.domain.enums import PlanningMode, Role
-from app.domain.models import AnnualPlan, DiscoveredLineGroup, Equipment, Hospital, LineGroupMapping, NotificationJob, PMSlot, User
+from app.domain.models import AnnualPlan, DiscoveredLineGroup, Equipment, Hospital, HospitalAlias, LineGroupMapping, NotificationJob, PMSlot, User
 from app.main import app
 
 
@@ -19,7 +19,7 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
     secret = "test-line-channel-secret"
     monkeypatch.setattr(get_settings(), "line_channel_secret", secret)
     admin = User(username="uat", email="uat@local.dev", password_hash="unused", display_name="ผู้ตรวจสอบ", role=Role.ADMIN)
-    hospital = Hospital(hospital_code="INTAKE-H1", hospital_name="โรงพยาบาลขอนแก่น")
+    hospital = Hospital(hospital_code="INTAKE-H1", hospital_name="โรงพยาบาลศูนย์รังสีขอนแก่น")
     equipment = Equipment(equipment_code="INTAKE-E1", hospital=hospital, equipment_name="Xstrahl", room_location="ตึก 72 ปี")
     db.add_all([admin, hospital, equipment])
     db.flush()
@@ -72,6 +72,8 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
             calendar, = client.get("/api/v1/appointments", headers=headers).json()
             assert calendar["hospital_name"] == hospital.hospital_name
             assert calendar["scheduled_date"] == "2026-12-19"
+            learned_alias = db.scalar(select(HospitalAlias).where(HospitalAlias.hospital_id == hospital.id))
+            assert learned_alias.alias == "ขอนแก่น"
             notification = db.scalar(select(NotificationJob).where(NotificationJob.kind == "APPOINTMENT_PROPOSAL"))
             assert notification.destination_id == "uat-hospital"
             assert notification.payload["room_location"] == "ตึก 72 ปี"
