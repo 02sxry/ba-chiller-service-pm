@@ -953,6 +953,37 @@ def list_intakes(
     return list(db.scalars(query).all())
 
 
+@router.delete("/intakes/{intake_id}/items/{item_index}", tags=["intake"])
+def delete_intake_item(
+    intake_id: uuid.UUID, item_index: int, db: Db, admin: AdminUser,
+) -> dict:
+    intake = db.scalar(lock_query(select(ScheduleIntake).where(ScheduleIntake.id == intake_id), ScheduleIntake, db))
+    if not intake:
+        raise HTTPException(status_code=404, detail="ไม่พบตารางจากช่าง")
+    data = intake.parsed_data
+    is_batch = isinstance(data.get("items"), list)
+    items = list(data["items"]) if is_batch else [data]
+    if not 0 <= item_index < len(items):
+        raise HTTPException(status_code=404, detail="ไม่พบรายการในตารางจากช่าง")
+    if items[item_index].get("appointment_id"):
+        raise HTTPException(status_code=409, detail="รายการนี้สร้างนัดแล้ว กรุณาจัดการจากหน้าปฏิทินนัดหมาย")
+    removed = items.pop(item_index)
+    record_audit(
+        db, actor=admin, action="INTAKE_ITEM_DELETED", entity_type="schedule_intake", entity_id=intake.id,
+        old_values={"item_index": item_index, "item": removed},
+    )
+    if not items:
+        for duplicate in db.scalars(select(ScheduleIntake).where(ScheduleIntake.duplicate_of_id == intake.id)).all():
+            duplicate.duplicate_of_id = None
+        db.delete(intake)
+        deleted_intake = True
+    else:
+        intake.parsed_data = {**data, "items": items}
+        deleted_intake = False
+    db.commit()
+    return {"deleted": True, "deleted_intake": deleted_intake}
+
+
 @router.post("/intakes/excel", tags=["intake"])
 async def excel_intake(db: Db, _: AdminUser, file: Annotated[UploadFile, File()]) -> dict:
     settings = get_settings()

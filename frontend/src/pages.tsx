@@ -1531,6 +1531,14 @@ export function ApprovalQueuePage() {
   const query = useQuery({ queryKey: ['intakes'], queryFn: () => api<Intake[]>('/intakes') })
   const [selection, setSelection] = useState<IntakeSelection | null>(null)
   const [saved, setSaved] = useState(false)
+  const remove = useMutation({
+    mutationFn: ({ intakeId, index }: { intakeId: string; index: number }) => api(`/intakes/${intakeId}/items/${index}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setSelection(null)
+      void client.invalidateQueries({ queryKey: ['intakes'] })
+      void client.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+  })
   const intakeRows = useMemo(
     () => query.data?.flatMap((intake) =>
       (intake.parsed_data.items ?? [intake.parsed_data]).map((item, index) => ({ intake, item, index })),
@@ -1558,10 +1566,14 @@ export function ApprovalQueuePage() {
                 setSaved(false)
                 setSelection({ intakeId: intake.id, index, item })
               }}>ตรวจและสร้างนัด</button>}
+              {canApprove && <button className="text-button danger-text" disabled={remove.isPending} onClick={() => {
+                if (window.confirm('ต้องการลบรายการจากช่างนี้ใช่หรือไม่?')) remove.mutate({ intakeId: intake.id, index })
+              }}>ลบรายการ</button>}
             </div>
           })}
           {intakeRows.length === 0 && <div className="empty-state">ยังไม่มีตารางจากช่าง</div>}
         </div>
+        {remove.error && <div className="login-error" role="alert">{remove.error.message}</div>}
       </article>
       {selection && <IntakeApprovalForm
         key={`${selection.intakeId}:${selection.index}`}

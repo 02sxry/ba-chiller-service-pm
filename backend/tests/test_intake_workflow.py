@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import uuid
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
@@ -11,7 +12,18 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import create_access_token
 from app.domain.enums import PlanningMode, Role
-from app.domain.models import AnnualPlan, DiscoveredLineGroup, Equipment, Hospital, HospitalAlias, LineGroupMapping, NotificationJob, PMSlot, User
+from app.domain.models import (
+    AnnualPlan,
+    DiscoveredLineGroup,
+    Equipment,
+    Hospital,
+    HospitalAlias,
+    LineGroupMapping,
+    NotificationJob,
+    PMSlot,
+    ScheduleIntake,
+    User,
+)
 from app.main import app
 
 
@@ -99,5 +111,22 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
             assert reply is not None
             assert reply.destination_id == "uat-hospital"
             assert "ยืนยันนัดหมายเรียบร้อย" in reply.payload["text"]
+            cannot_delete = client.delete(f"/api/v1/intakes/{intake['id']}/items/0", headers=headers)
+            assert cannot_delete.status_code == 409
+            created_for_delete = client.post(
+                "/api/v1/intakes/text",
+                headers=headers,
+                json={
+                    "source_event_id": "uat-delete-intake",
+                    "text": "ขอนแก่น Xstrahl 20/12/69",
+                    "received_at": "2026-12-01T06:30:00Z",
+                },
+            )
+            assert created_for_delete.status_code == 201, created_for_delete.text
+            intake_to_delete = created_for_delete.json()["id"]
+            deleted = client.delete(f"/api/v1/intakes/{intake_to_delete}/items/0", headers=headers)
+            assert deleted.status_code == 200, deleted.text
+            assert deleted.json() == {"deleted": True, "deleted_intake": True}
+            assert db.get(ScheduleIntake, uuid.UUID(intake_to_delete)) is None
     finally:
         app.dependency_overrides.clear()
