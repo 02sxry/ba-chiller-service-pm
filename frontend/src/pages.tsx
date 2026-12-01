@@ -192,6 +192,7 @@ function equipmentDetailLabel(item: Equipment) {
 export function HospitalsPage() {
   const client = useQueryClient()
   const query = useQuery({ queryKey: ['hospitals', 'active'], queryFn: () => api<Hospital[]>('/hospitals?active=true') })
+  const archived = useQuery({ queryKey: ['hospitals', 'archive'], queryFn: () => api<Hospital[]>('/hospitals?active=false') })
   const [form, setForm] = useState({ hospital_code: '', hospital_name: '' })
   const [savedHospital, setSavedHospital] = useState('')
   const hospitalNameInput = useRef<HTMLInputElement>(null)
@@ -204,20 +205,23 @@ export function HospitalsPage() {
       hospitalNameInput.current?.focus()
     },
   })
+  const archive = useMutation({ mutationFn: (id: string) => api<Hospital>(`/hospitals/${id}`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['hospitals'] }); client.invalidateQueries({ queryKey: ['equipment'] }); client.invalidateQueries({ queryKey: ['slots'] }); client.invalidateQueries({ queryKey: ['appointments'] }) } })
+  const remove = useMutation({ mutationFn: (id: string) => api<Hospital>(`/hospitals/${id}/permanent`, { method: 'DELETE' }), onSuccess: () => client.invalidateQueries({ queryKey: ['hospitals'] }) })
   return <>
     <section className="page-heading"><div><p className="eyebrow">MASTER DATA</p><h1>โรงพยาบาล</h1><p>ระบบสร้างรหัสภายในอัตโนมัติ และใช้ aliases เพื่อจับคู่ชื่อจากตารางช่าง</p></div></section>
     <section className="workspace-grid">
       <article className="panel"><div className="panel-header"><h2>รายการโรงพยาบาล</h2><RecordCount total={query.data?.length} label="โรงพยาบาล" fetching={query.isFetching} /></div>
-        <div className="data-list">{query.data?.map((hospital) => <div key={hospital.id}><p><strong>{hospital.hospital_name}</strong><small>รหัสภายใน {hospital.hospital_code}</small></p><i className={hospital.active ? 'active-state' : ''}>{hospital.active ? 'ใช้งาน' : 'ปิด'}</i></div>)}</div>
+        <div className="data-list">{query.data?.map((hospital) => <div key={hospital.id}><p><strong>{hospital.hospital_name}</strong><small>รหัสภายใน {hospital.hospital_code}</small></p><i className="active-state">ใช้งาน</i><button className="text-button" type="button" onClick={() => window.confirm(`เก็บ ${hospital.hospital_name} เข้า Archive ใช่หรือไม่\n\nอุปกรณ์ แผน PM และนัดที่ยังเปิดอยู่จะถูกปิดตาม`) && archive.mutate(hospital.id)}>เก็บเข้า Archive</button></div>)}</div>
       </article>
       <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}>
         <div><span className="panel-kicker">ADD MASTER DATA</span><h2>เพิ่มโรงพยาบาล</h2></div>
         <label>ชื่อโรงพยาบาล<input ref={hospitalNameInput} value={form.hospital_name} onChange={(event) => { setForm({ ...form, hospital_name: event.target.value }); setSavedHospital(''); create.reset() }} required /></label>
         {savedHospital && <div className="success-note">บันทึก {savedHospital} แล้ว · กรอกโรงพยาบาลถัดไปได้เลย</div>}
-        {create.error && <div className="login-error">{create.error.message}</div>}
+        {(create.error || archive.error) && <div className="login-error">{(create.error || archive.error)?.message}</div>}
         <button className="primary" disabled={create.isPending || !form.hospital_name.trim()}>บันทึกโรงพยาบาล</button>
       </form>
     </section>
+    <article className="panel"><div className="panel-header"><h2>Archive โรงพยาบาล</h2><RecordCount total={archived.data?.length} label="โรงพยาบาล" fetching={archived.isFetching} /></div>{remove.error && <div className="login-error">{remove.error.message}</div>}<div className="data-list">{archived.data?.map((hospital) => <div key={hospital.id}><p><strong>{hospital.hospital_name}</strong><small>{hospital.hospital_code}</small></p><i>Archived</i><button className="text-button" type="button" onClick={() => window.confirm(`ลบ ${hospital.hospital_name} ถาวรใช่หรือไม่\n\nทำได้เมื่อไม่มีอุปกรณ์ นัดหมาย หรือกลุ่ม LINE อ้างอิงเท่านั้น`) && remove.mutate(hospital.id)}>ลบถาวร</button></div>)}{archived.data?.length === 0 && <div className="empty-state">ยังไม่มีโรงพยาบาลใน Archive</div>}</div></article>
   </>
 }
 
@@ -1581,6 +1585,8 @@ export function LineGroupsPage() {
   const discovered = useQuery({ queryKey: ['line-groups', 'discovered'], queryFn: () => api<DiscoveredLineGroup[]>('/line-groups/discovered'), refetchInterval: 10_000 })
   const [form, setForm] = useState({ line_group_id: '', group_type: 'HOSPITAL', hospital_id: '' })
   const create = useMutation({ mutationFn: () => api('/line-groups', { method: 'POST', body: JSON.stringify({ ...form, hospital_id: form.group_type === 'HOSPITAL' ? form.hospital_id : null }) }), onSuccess: () => { setForm({ line_group_id: '', group_type: 'HOSPITAL', hospital_id: '' }); client.invalidateQueries({ queryKey: ['line-groups'] }); client.invalidateQueries({ queryKey: ['line-groups', 'discovered'] }) } })
+  const archive = useMutation({ mutationFn: (id: string) => api<LineGroup>(`/line-groups/${id}`, { method: 'DELETE' }), onSuccess: () => client.invalidateQueries({ queryKey: ['line-groups'] }) })
+  const remove = useMutation({ mutationFn: (id: string) => api<LineGroup>(`/line-groups/${id}/permanent`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['line-groups'] }); client.invalidateQueries({ queryKey: ['line-groups', 'discovered'] }) } })
   const hospitalNames = useMemo(() => new Map(hospitals.data?.map((hospital) => [hospital.id, hospital.hospital_name])), [hospitals.data])
   const pending = discovered.data?.filter((group) => !group.registered) ?? []
   return <>
@@ -1592,7 +1598,7 @@ export function LineGroupsPage() {
       </div></article>
       <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); create.mutate() }}><span className="panel-kicker">ADMIN APPROVAL</span><h2>กำหนดหน้าที่กลุ่ม</h2><label>กลุ่มที่เลือก<input value={discovered.data?.find((group) => group.line_group_id === form.line_group_id)?.group_name || form.line_group_id} readOnly placeholder="เลือกจากรายการกลุ่มที่พบ" required /></label><label>ประเภทกลุ่ม<select value={form.group_type} onChange={(event) => setForm({ ...form, group_type: event.target.value, hospital_id: '' })}><option value="HOSPITAL">กลุ่มโรงพยาบาล</option><option value="TECHNICIAN">กลุ่มช่าง</option><option value="ADMIN">กลุ่มผู้ดูแลระบบ</option></select></label>{form.group_type === 'HOSPITAL' && <label>โรงพยาบาล<select value={form.hospital_id} onChange={(event) => setForm({ ...form, hospital_id: event.target.value })} required><option value="">เลือกโรงพยาบาล</option>{hospitals.data?.map((hospital) => <option value={hospital.id} key={hospital.id}>{hospital.hospital_name}</option>)}</select></label>}{create.error && <div className="login-error">{create.error.message}</div>}<button className="primary" disabled={create.isPending || !form.line_group_id}>{create.isPending ? 'กำลังบันทึก…' : 'อนุญาตและบันทึกกลุ่ม'}</button><p>กลุ่มจะยังไม่มีสิทธิ์รับหรือส่งข้อมูลจนกว่า Admin กดบันทึก</p></form>
     </section>
-    <article className="panel"><div className="panel-header"><h2>กลุ่มที่ลงทะเบียนแล้ว</h2><RecordCount total={groups.data?.length} label="กลุ่ม" fetching={groups.isFetching} /></div><div className="data-list">{groups.data?.map((group) => { const found = discovered.data?.find((item) => item.line_group_id === group.line_group_id); return <div key={group.id}><span className="code-chip">{group.group_type}</span><p><strong>{found?.group_name || group.line_group_id}</strong><small>{group.hospital_id ? hospitalNames.get(group.hospital_id) : 'กลุ่มภายในบริษัท'}</small></p><i className={group.active ? 'active-state' : ''}>{group.active ? 'อนุญาต' : 'ปิด'}</i></div> })}</div></article>
+    <article className="panel"><div className="panel-header"><h2>กลุ่มที่ลงทะเบียนแล้ว</h2><RecordCount total={groups.data?.length} label="กลุ่ม" fetching={groups.isFetching} /></div>{(archive.error || remove.error) && <div className="login-error">{(archive.error || remove.error)?.message}</div>}<div className="data-list">{groups.data?.map((group) => { const found = discovered.data?.find((item) => item.line_group_id === group.line_group_id); return <div key={group.id}><span className="code-chip">{group.group_type}</span><p><strong>{found?.group_name || group.line_group_id}</strong><small>{group.hospital_id ? hospitalNames.get(group.hospital_id) : 'กลุ่มภายในบริษัท'}</small></p><i className={group.active ? 'active-state' : ''}>{group.active ? 'อนุญาต' : 'Archived'}</i>{group.active ? <button className="text-button" type="button" onClick={() => window.confirm(`เก็บกลุ่ม ${found?.group_name || group.line_group_id} เข้า Archive ใช่หรือไม่`) && archive.mutate(group.id)}>เก็บเข้า Archive</button> : <button className="text-button" type="button" onClick={() => window.confirm(`ลบการผูกกลุ่มนี้ถาวรใช่หรือไม่\n\nหลังลบ กลุ่มจะกลับไปรอตั้งค่าใหม่`) && remove.mutate(group.id)}>ลบถาวร</button>}</div> })}</div></article>
   </>
 }
 

@@ -7,7 +7,7 @@ from sqlalchemy import select, true
 from app.core.db import get_db
 from app.core.security import create_access_token
 from app.domain.enums import AppointmentStatus, NotificationStatus, PlanningMode, Role
-from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, NextYearPlanDraft, NotificationJob, PMSlot, User
+from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, LineGroupMapping, NextYearPlanDraft, NotificationJob, PMSlot, User
 from app.main import app
 
 
@@ -96,6 +96,44 @@ def test_admin_can_review_and_retry_blocked_notification(db) -> None:
         assert retried.status_code == 200
         assert retried.json()["status"] == "PENDING"
         assert retried.json()["last_error"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_hospital_must_be_archived_before_permanent_delete(db) -> None:
+    admin = make_user(db, "admin-hospital-archive@example.com", Role.ADMIN)
+    hospital = Hospital(hospital_code="ARCHIVE-H1", hospital_name="โรงพยาบาลทดสอบ Archive")
+    db.add(hospital)
+    db.flush()
+    client = client_for(db)
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        assert client.delete(f"/api/v1/hospitals/{hospital.id}/permanent", headers=headers).status_code == 409
+        archived = client.delete(f"/api/v1/hospitals/{hospital.id}", headers=headers)
+        assert archived.status_code == 200
+        assert archived.json()["active"] is False
+        deleted = client.delete(f"/api/v1/hospitals/{hospital.id}/permanent", headers=headers)
+        assert deleted.status_code == 200
+        assert db.get(Hospital, hospital.id) is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_line_group_must_be_archived_before_permanent_delete(db) -> None:
+    admin = make_user(db, "admin-line-archive@example.com", Role.ADMIN)
+    mapping = LineGroupMapping(line_group_id="archive-line-group", group_type="TECHNICIAN")
+    db.add(mapping)
+    db.flush()
+    client = client_for(db)
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        assert client.delete(f"/api/v1/line-groups/{mapping.id}/permanent", headers=headers).status_code == 409
+        archived = client.delete(f"/api/v1/line-groups/{mapping.id}", headers=headers)
+        assert archived.status_code == 200
+        assert archived.json()["active"] is False
+        deleted = client.delete(f"/api/v1/line-groups/{mapping.id}/permanent", headers=headers)
+        assert deleted.status_code == 200
+        assert db.get(LineGroupMapping, mapping.id) is None
     finally:
         app.dependency_overrides.clear()
 

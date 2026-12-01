@@ -345,11 +345,70 @@ def deactivate_hospital(hospital_id: uuid.UUID, db: Db, admin: AdminUser) -> Hos
     if not hospital:
         raise HTTPException(status_code=404, detail="ไม่พบโรงพยาบาล")
     hospital.active = False
+    equipment_rows = db.scalars(select(Equipment).where(
+        Equipment.hospital_id == hospital.id, bool_filter(Equipment.active, True)
+    )).all()
+    equipment_ids = [item.id for item in equipment_rows]
+    for item in equipment_rows:
+        item.active = False
+    plans = db.scalars(select(AnnualPlan).where(
+        AnnualPlan.equipment_id.in_(equipment_ids), bool_filter(AnnualPlan.active, True)
+    )).all() if equipment_ids else []
+    slots = db.scalars(select(PMSlot).where(
+        PMSlot.equipment_id.in_(equipment_ids), bool_filter(PMSlot.active, True)
+    )).all() if equipment_ids else []
+    appointments = db.scalars(select(Appointment).where(
+        Appointment.hospital_id == hospital.id, Appointment.status != AppointmentStatus.CANCELLED
+    )).all()
+    mappings = db.scalars(select(LineGroupMapping).where(
+        LineGroupMapping.hospital_id == hospital.id, bool_filter(LineGroupMapping.active, True)
+    )).all()
+    for plan in plans:
+        plan.active = False
+    for slot in slots:
+        slot.active = False
+    for appointment in appointments:
+        appointment.status = AppointmentStatus.CANCELLED
+    for mapping in mappings:
+        mapping.active = False
     db.flush()
-    record_audit(db, actor=admin, action="HOSPITAL_DEACTIVATED", entity_type="hospital", entity_id=hospital.id, new_values={"active": False})
+    record_audit(db, actor=admin, action="HOSPITAL_DEACTIVATED", entity_type="hospital", entity_id=hospital.id, new_values={
+        "active": False,
+        "equipment_archived": len(equipment_rows),
+        "plans_closed": len(plans),
+        "slots_closed": len(slots),
+        "appointments_cancelled": len(appointments),
+        "line_groups_disabled": len(mappings),
+    })
     db.commit()
     db.refresh(hospital)
     return hospital
+
+
+@router.delete("/hospitals/{hospital_id}/permanent", response_model=HospitalView, tags=["master-data"])
+def delete_hospital_permanently(hospital_id: uuid.UUID, db: Db, admin: AdminUser) -> Hospital:
+    hospital = db.get(Hospital, hospital_id)
+    if not hospital:
+        raise HTTPException(status_code=404, detail="ไม่พบโรงพยาบาล")
+    if hospital.active:
+        raise HTTPException(status_code=409, detail="ต้องเก็บโรงพยาบาลเข้า Archive ก่อนจึงจะลบถาวรได้")
+    equipment_count = db.scalar(select(func.count()).select_from(Equipment).where(Equipment.hospital_id == hospital.id)) or 0
+    appointment_count = db.scalar(select(func.count()).select_from(Appointment).where(Appointment.hospital_id == hospital.id)) or 0
+    mapping_count = db.scalar(select(func.count()).select_from(LineGroupMapping).where(LineGroupMapping.hospital_id == hospital.id)) or 0
+    blockers = []
+    if equipment_count:
+        blockers.append(f"อุปกรณ์ {equipment_count} รายการ")
+    if appointment_count:
+        blockers.append(f"นัดหมาย {appointment_count} รายการ")
+    if mapping_count:
+        blockers.append(f"กลุ่ม LINE {mapping_count} รายการ")
+    if blockers:
+        raise HTTPException(status_code=409, detail=f"ลบถาวรไม่ได้เพราะยังมี {', '.join(blockers)} ให้เก็บ Archive ไว้เพื่อรักษาประวัติ")
+    response = hospital
+    record_audit(db, actor=admin, action="HOSPITAL_DELETED", entity_type="hospital", entity_id=hospital.id, old_values={"hospital_name": hospital.hospital_name})
+    db.delete(hospital)
+    db.commit()
+    return response
 
 
 @router.get("/drafts", response_model=list[DraftView], tags=["drafts"])
@@ -676,6 +735,32 @@ def create_line_group(request: LineGroupCreate, db: Db, admin: AdminUser) -> Lin
     db.commit()
     db.refresh(mapping)
     return mapping
+
+
+@router.delete("/line-groups/{mapping_id}", response_model=LineGroupView, tags=["line"])
+def archive_line_group(mapping_id: uuid.UUID, db: Db, admin: AdminUser) -> LineGroupMapping:
+    mapping = db.get(LineGroupMapping, mapping_id)
+    if not mapping:
+        raise HTTPException(status_code=404, detail="ไม่พบกลุ่ม LINE")
+    mapping.active = False
+    record_audit(db, actor=admin, action="LINE_GROUP_ARCHIVED", entity_type="line_group_mapping", entity_id=mapping.id, new_values={"active": False})
+    db.commit()
+    db.refresh(mapping)
+    return mapping
+
+
+@router.delete("/line-groups/{mapping_id}/permanent", response_model=LineGroupView, tags=["line"])
+def delete_line_group_permanently(mapping_id: uuid.UUID, db: Db, admin: AdminUser) -> LineGroupMapping:
+    mapping = db.get(LineGroupMapping, mapping_id)
+    if not mapping:
+        raise HTTPException(status_code=404, detail="ไม่พบกลุ่ม LINE")
+    if mapping.active:
+        raise HTTPException(status_code=409, detail="ต้องเก็บกลุ่ม LINE เข้า Archive ก่อนจึงจะลบถาวรได้")
+    response = mapping
+    record_audit(db, actor=admin, action="LINE_GROUP_DELETED", entity_type="line_group_mapping", entity_id=mapping.id, old_values={"line_group_id": mapping.line_group_id, "group_type": mapping.group_type})
+    db.delete(mapping)
+    db.commit()
+    return response
 
 
 @router.get("/notifications", response_model=list[NotificationJobView], tags=["notifications"])
