@@ -12,6 +12,10 @@ down_revision = "a1c2d3e4f570"
 
 
 def upgrade() -> None:
+    # The original base migration calls Base.metadata.create_all(), which may
+    # already create newer tables on a brand-new installation.
+    if sa.inspect(op.get_bind()).has_table("discovered_line_groups"):
+        return
     op.create_table(
         "discovered_line_groups",
         sa.Column("line_group_id", sa.String(length=255), nullable=False),
@@ -29,5 +33,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if not sa.inspect(op.get_bind()).has_table("discovered_line_groups"):
+        return
     op.drop_index("ix_discovered_line_groups_line_group_id", table_name="discovered_line_groups")
     op.drop_table("discovered_line_groups")

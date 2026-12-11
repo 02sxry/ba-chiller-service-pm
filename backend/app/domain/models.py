@@ -254,6 +254,12 @@ class DiscoveredLineGroup(IdMixin, TimestampMixin, Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MessageTemplate(IdMixin, TimestampMixin, VersionMixin, Base):
+    __tablename__ = "message_templates"
+    template_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    content: Mapped[str] = mapped_column(UnicodeText)
+
+
 class WebhookEvent(IdMixin, TimestampMixin, Base):
     __tablename__ = "webhook_events"
     provider_event_id: Mapped[str] = mapped_column(String(255), unique=True)

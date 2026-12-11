@@ -14,6 +14,7 @@
 6. คง kill switch ไว้จนผ่าน production readiness review
 
 Webhook ตรวจ HMAC-SHA256 บน raw body, deduplicate ด้วย `webhookEventId` และตรวจ action token, revision และ group authorization ที่ server
+เมื่อเชิญบอทเข้ากลุ่ม Webhook ชนิด `join` จะบันทึกกลุ่มในหน้า `LINE Groups` และสร้างคิวข้อความแนะนำตัวให้อัตโนมัติ จากนั้น Admin ต้องกำหนดประเภทกลุ่มและผูกโรงพยาบาลก่อนใช้งาน ข้อความแนะนำตัว ข้อความเสนอวันนัด ข้อความยืนยัน และข้อความขอเลื่อนนัด แก้ได้ที่เมนู `Template ข้อความ` โดยมีผลกับงานที่สร้างใหม่เท่านั้น
 ดู gateway controls และ isolated rehearsal ใน [LINE Webhook Relay](WEBHOOK_RELAY.md)
 
 ## Google Sheets

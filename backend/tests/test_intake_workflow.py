@@ -130,3 +130,43 @@ def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
             assert db.get(ScheduleIntake, uuid.UUID(intake_to_delete)) is None
     finally:
         app.dependency_overrides.clear()
+
+
+def test_verified_join_event_discovers_group_and_queues_welcome(db, monkeypatch) -> None:
+    secret = "test-line-channel-secret"
+    monkeypatch.setattr(get_settings(), "line_channel_secret", secret)
+
+    def override_db():
+        yield db
+
+    body = json.dumps({"events": [{
+        "webhookEventId": "uat-join-event",
+        "type": "join",
+        "timestamp": int(datetime.now(UTC).timestamp() * 1000),
+        "source": {"type": "group", "groupId": "uat-new-group"},
+    }]}).encode()
+    signature = base64.b64encode(hmac.new(secret.encode(), body, hashlib.sha256).digest()).decode()
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/line/webhook",
+                headers={"X-Line-Signature": signature, "Content-Type": "application/json"},
+                content=body,
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["actions"] == [{"event_id": "uat-join-event", "result": "WELCOME_QUEUED"}]
+            discovered = db.scalar(select(DiscoveredLineGroup).where(
+                DiscoveredLineGroup.line_group_id == "uat-new-group"
+            ))
+            assert discovered is not None
+            assert discovered.last_event_type == "join"
+            welcome = db.scalar(select(NotificationJob).where(
+                NotificationJob.idempotency_key == "LINE_GROUP_WELCOME:uat-join-event"
+            ))
+            assert welcome is not None
+            assert welcome.destination_id == "uat-new-group"
+            assert welcome.payload["source"] == "LINE_GROUP_JOIN"
+            assert "BA_PMnotification" in welcome.payload["text"]
+    finally:
+        app.dependency_overrides.clear()

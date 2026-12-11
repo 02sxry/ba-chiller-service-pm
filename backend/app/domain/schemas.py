@@ -443,3 +443,18 @@ class NotificationJobView(ORMModel):
 class NotificationMessageUpdate(BaseModel):
     message_text: str = Field(min_length=1, max_length=4000)
 
+
+class MessageTemplateView(ORMModel):
+    id: uuid.UUID
+    template_key: str
+    label: str
+    content: str
+    variables: list[str]
+    version: int
+    updated_at: datetime
+
+
+class MessageTemplateUpdate(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+    expected_version: int = Field(ge=1)
+

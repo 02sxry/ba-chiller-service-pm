@@ -26,6 +26,7 @@ from app.domain.models import (
     HospitalAlias,
     LineGroupMapping,
     MasterDataDraft,
+    MessageTemplate,
     NextYearPlanDraft,
     NotificationJob,
     PMSlot,
@@ -63,6 +64,8 @@ from app.domain.schemas import (
     LoginRequest,
     MatchHospitalDraftRequest,
     MatchSuggestion,
+    MessageTemplateUpdate,
+    MessageTemplateView,
     NotificationJobView,
     NotificationMessageUpdate,
     PlanApproveRequest,
@@ -101,6 +104,12 @@ from app.services.drafts import (
 from app.services.google_sync import SyncError, process_hospital_submission, process_outbound_event
 from app.services.intake import create_text_intake, parse_excel
 from app.services.matching import match_equipment, match_hospitals, normalize_name, recommend_slots
+from app.services.message_templates import (
+    MESSAGE_TEMPLATE_DEFINITIONS,
+    ensure_message_templates,
+    render_message_template,
+    validate_template_content,
+)
 from app.services.planning import (
     THAI_MONTHS,
     PlanningError,
@@ -767,6 +776,64 @@ def delete_line_group_permanently(mapping_id: uuid.UUID, db: Db, admin: AdminUse
     return response
 
 
+def _message_template_view(template: MessageTemplate) -> MessageTemplateView:
+    definition = MESSAGE_TEMPLATE_DEFINITIONS[template.template_key]
+    return MessageTemplateView.model_validate({
+        "id": template.id,
+        "template_key": template.template_key,
+        "label": definition.label,
+        "content": template.content,
+        "variables": list(definition.variables),
+        "version": template.version,
+        "updated_at": template.updated_at,
+    })
+
+
+@router.get("/message-templates", response_model=list[MessageTemplateView], tags=["notifications"])
+def list_message_templates(db: Db, _: AdminUser) -> list[MessageTemplateView]:
+    templates = ensure_message_templates(db)
+    db.commit()
+    for template in templates:
+        db.refresh(template)
+    return [_message_template_view(template) for template in templates]
+
+
+@router.patch("/message-templates/{template_key}", response_model=MessageTemplateView, tags=["notifications"])
+def update_message_template(
+    template_key: str,
+    request: MessageTemplateUpdate,
+    db: Db,
+    admin: AdminUser,
+) -> MessageTemplateView:
+    normalized_key = template_key.strip().upper()
+    if normalized_key not in MESSAGE_TEMPLATE_DEFINITIONS:
+        raise HTTPException(status_code=404, detail="ไม่พบ Template ที่ระบุ")
+    try:
+        content = validate_template_content(normalized_key, request.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    ensure_message_templates(db)
+    template = db.scalar(select(MessageTemplate).where(MessageTemplate.template_key == normalized_key))
+    if template is None:
+        raise HTTPException(status_code=404, detail="ไม่พบ Template ที่ระบุ")
+    if template.version != request.expected_version:
+        raise HTTPException(status_code=409, detail="Template ถูกแก้ไขแล้ว กรุณาโหลดข้อมูลใหม่")
+    old_content = template.content
+    template.content = content
+    record_audit(
+        db,
+        actor=admin,
+        action="MESSAGE_TEMPLATE_UPDATED",
+        entity_type="message_template",
+        entity_id=template.id,
+        old_values={"template_key": normalized_key, "content": old_content},
+        new_values={"template_key": normalized_key, "content": content},
+    )
+    db.commit()
+    db.refresh(template)
+    return _message_template_view(template)
+
+
 @router.get("/notifications", response_model=list[NotificationJobView], tags=["notifications"])
 def list_notification_jobs(
     db: Db,
@@ -1393,7 +1460,22 @@ async def line_webhook(
                         discovered.picture_url = summary.picture_url
                 discovered.last_event_type = event.get("type")
                 discovered.last_seen_at = now
-        if event.get("type") == "postback":
+        if event.get("type") == "join":
+            if not group_id:
+                action_results.append({"event_id": event_id, "result": "INVALID_JOIN_SOURCE"})
+            else:
+                db.add(NotificationJob(
+                    idempotency_key=f"LINE_GROUP_WELCOME:{event_id}",
+                    kind="LINE_TEXT_REPLY",
+                    destination_id=group_id,
+                    payload={
+                        "text": render_message_template(db, "GROUP_WELCOME"),
+                        "source": "LINE_GROUP_JOIN",
+                    },
+                    status=NotificationStatus.PENDING,
+                ))
+                action_results.append({"event_id": event_id, "result": "WELCOME_QUEUED"})
+        elif event.get("type") == "postback":
             parameters = parse_qs(event.get("postback", {}).get("data", ""))
             action = parameters.get("action", [None])[0]
             token = parameters.get("token", [None])[0]
@@ -1407,7 +1489,7 @@ async def line_webhook(
                             idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
-                            payload={"text": "ระบบได้รับการยืนยันนัดหมายเรียบร้อยแล้ว ขอบคุณครับ"},
+                            payload={"text": render_message_template(db, "APPOINTMENT_CONFIRMED")},
                             status=NotificationStatus.PENDING,
                         ))
                         action_results.append({"event_id": event_id, "result": "CONFIRMED"})
@@ -1424,7 +1506,7 @@ async def line_webhook(
                             idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
-                            payload={"text": "ระบบได้รับคำขอเลื่อนนัดแล้ว ไม่ทราบว่าสะดวกเป็นวันไหนครับ"},
+                            payload={"text": render_message_template(db, "RESCHEDULE_REQUESTED")},
                             status=NotificationStatus.PENDING,
                         ))
                         action_results.append({"event_id": event_id, "result": "RESCHEDULE_REQUESTED"})

@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
   Activity, Archive, Bell, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
-  Database, FileClock, FileSpreadsheet, Gauge, History, Hospital, LogOut, Menu, Settings,
+  Database, FileClock, FileSpreadsheet, Gauge, History, Hospital, LogOut, Menu, MessageSquareText, Settings,
   Stethoscope, Users, Wrench, X,
 } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
@@ -43,6 +43,7 @@ const navigationGroups: readonly { key: string; label: string; icon: LucideIcon;
   {
     key: 'system', label: 'ระบบ', icon: Settings, items: [
       ['งานส่ง LINE', '/notifications', Bell],
+      ['Template ข้อความ', '/message-templates', MessageSquareText],
       ['ผู้ใช้งานและสิทธิ์', '/users', Users],
       ['ตั้งค่าและความพร้อม', '/settings', Settings],
     ],

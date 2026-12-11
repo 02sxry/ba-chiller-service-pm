@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Shell } from './components/Shell'
 import { api, login } from './lib/api'
-import { AppointmentsPage, ApprovalQueuePage, Dashboard, DatabaseEntryPage, DraftsPage, EquipmentArchivePage, EquipmentPage, GoogleSyncPage, HospitalsPage, LineGroupsPage, NotificationJobsPage, Placeholder, PlannerPage, ReportsPage, SettingsPage, SlotsPage, UsersPage } from './pages'
+import { AppointmentsPage, ApprovalQueuePage, Dashboard, DatabaseEntryPage, DraftsPage, EquipmentArchivePage, EquipmentPage, GoogleSyncPage, HospitalsPage, LineGroupsPage, MessageTemplatesPage, NotificationJobsPage, Placeholder, PlannerPage, ReportsPage, SettingsPage, SlotsPage, UsersPage } from './pages'
 
 const pages: Record<string, string> = {
   'data-entry': 'กรอกข้อมูลฐานข้อมูล', hospitals: 'โรงพยาบาล', equipment: 'ฐานข้อมูลอุปกรณ์', 'equipment-archive': 'Archive อุปกรณ์', planner: 'วางแผน PM รายปี', slots: 'รอบ PM', users: 'ผู้ใช้งานและสิทธิ์',
@@ -12,6 +12,7 @@ const pages: Record<string, string> = {
   'next-year': 'แผนปีถัดไป', sheets: 'Google Sheets', drive: 'Google Drive', 'line-groups': 'LINE Groups',
   reports: 'รายงาน', settings: 'ตั้งค่า',
   notifications: 'งานส่ง LINE',
+  'message-templates': 'Template ข้อความ',
 }
 
 function LoginPage({ onSuccess }: { onSuccess: () => void }) {
@@ -87,9 +88,10 @@ export default function App() {
         <Route path="/sheets" element={<GoogleSyncPage />} />
         <Route path="/line-groups" element={<LineGroupsPage />} />
         <Route path="/notifications" element={<AdminOnly><NotificationJobsPage /></AdminOnly>} />
+        <Route path="/message-templates" element={<AdminOnly><MessageTemplatesPage /></AdminOnly>} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
-        {Object.entries(pages).filter(([path]) => !['data-entry', 'hospitals', 'equipment', 'equipment-archive', 'planner', 'slots', 'users', 'drafts', 'intakes', 'approvals', 'calendar', 'confirmations', 'reschedules', 'history', 'sheets', 'line-groups', 'notifications', 'reports', 'settings'].includes(path)).map(([path, title]) => <Route key={path} path={`/${path}`} element={<Placeholder title={title} />} />)}
+        {Object.entries(pages).filter(([path]) => !['data-entry', 'hospitals', 'equipment', 'equipment-archive', 'planner', 'slots', 'users', 'drafts', 'intakes', 'approvals', 'calendar', 'confirmations', 'reschedules', 'history', 'sheets', 'line-groups', 'notifications', 'message-templates', 'reports', 'settings'].includes(path)).map(([path, title]) => <Route key={path} path={`/${path}`} element={<Placeholder title={title} />} />)}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Shell>

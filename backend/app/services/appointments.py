@@ -22,6 +22,7 @@ from app.domain.models import (
 )
 from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest
 from app.services.audit import record_audit
+from app.services.message_templates import format_thai_short_date, render_message_template
 
 
 class AppointmentError(ValueError):
@@ -48,21 +49,30 @@ def _queue_notification(
             "confirm": f"action=confirm&token={action_token}",
             "reschedule": f"action=reschedule&token={action_token}",
         }
+    payload = {
+        "appointment_id": str(appointment.id),
+        "revision_id": str(revision.id),
+        "scheduled_date": revision.scheduled_date.isoformat(),
+        "service_type": revision.service_type,
+        "equipment_name": equipment.equipment_name if equipment else None,
+        "room_location": equipment.room_location if equipment else None,
+        "actions": actions,
+    }
+    if kind in {"APPOINTMENT_PROPOSAL", "TECHNICIAN_DATE_CHANGE"}:
+        payload["custom_message"] = render_message_template(db, kind, {
+            "service_type": revision.service_type or "PM",
+            "equipment_name": equipment.equipment_name if equipment else "Chiller",
+            "room_location": equipment.room_location if equipment and equipment.room_location else "สถานที่ติดตั้ง",
+            "scheduled_date": format_thai_short_date(revision.scheduled_date),
+            "reference": str(appointment.id)[:8].upper(),
+        })
     job = NotificationJob(
         idempotency_key=f"{kind}:{appointment.id}:{revision.id}",
         kind=kind,
         destination_id=destination_id,
         appointment_id=appointment.id,
         revision_id=revision.id,
-        payload={
-            "appointment_id": str(appointment.id),
-            "revision_id": str(revision.id),
-            "scheduled_date": revision.scheduled_date.isoformat(),
-            "service_type": revision.service_type,
-            "equipment_name": equipment.equipment_name if equipment else None,
-            "room_location": equipment.room_location if equipment else None,
-            "actions": actions,
-        },
+        payload=payload,
         status=NotificationStatus.PENDING,
     )
     db.add(job)

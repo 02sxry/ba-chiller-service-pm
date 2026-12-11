@@ -1628,6 +1628,51 @@ export function LineGroupsPage() {
 }
 
 type NotificationJob = { id: string; kind: string; destination_id: string; appointment_id: string | null; status: string; attempts: number; last_error: string | null; provider_message_id: string | null; message_text: string; created_at: string }
+type MessageTemplateRecord = { id: string; template_key: string; label: string; content: string; variables: string[]; version: number; updated_at: string }
+
+export function MessageTemplatesPage() {
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['message-templates'], queryFn: () => api<MessageTemplateRecord[]>('/message-templates') })
+  const [selectedKey, setSelectedKey] = useState('')
+  const [content, setContent] = useState('')
+  const selected = query.data?.find((template) => template.template_key === selectedKey)
+
+  useEffect(() => {
+    if (!selectedKey && query.data?.length) {
+      setSelectedKey(query.data[0].template_key)
+      setContent(query.data[0].content)
+    }
+  }, [query.data, selectedKey])
+
+  const save = useMutation({
+    mutationFn: () => api<MessageTemplateRecord>(`/message-templates/${selected?.template_key}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content, expected_version: selected?.version }),
+    }),
+    onSuccess: (updated) => {
+      client.setQueryData<MessageTemplateRecord[]>(['message-templates'], (current) => current?.map((item) => item.id === updated.id ? updated : item))
+      setContent(updated.content)
+    },
+  })
+
+  function choose(template: MessageTemplateRecord) {
+    setSelectedKey(template.template_key)
+    setContent(template.content)
+    save.reset()
+  }
+
+  return <>
+    <section className="page-heading"><div><p className="eyebrow">LINE MESSAGE TEMPLATES</p><h1>Template ข้อความ</h1><p>แก้ข้อความสำหรับงาน LINE ใหม่ รวมถึงข้อความแนะนำตัวเมื่อเชิญบอทเข้ากลุ่ม</p></div><button className="secondary" onClick={() => query.refetch()}><RefreshCcw size={16} /> โหลดใหม่</button></section>
+    <section className="workspace-grid">
+      <article className="panel"><div className="panel-header"><h2>รายการ Template</h2><RecordCount total={query.data?.length} label="Template" fetching={query.isFetching} /></div>{query.isError && <div className="login-error">{query.error.message}</div>}<div className="data-list">{query.data?.map((template) => <div key={template.id}><p><strong>{template.label}</strong><small>{template.template_key}</small></p><i>{template.template_key === selectedKey ? 'กำลังแก้ไข' : `รุ่น ${template.version}`}</i><button className="text-button" type="button" onClick={() => choose(template)}>เลือก</button></div>)}</div></article>
+      <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); save.mutate() }}>
+        <h2>{selected?.label ?? 'เลือก Template'}</h2>
+        {selected && <><label>ข้อความ<textarea rows={10} value={content} onChange={(event) => setContent(event.target.value)} maxLength={4000} required /></label><small>{content.length.toLocaleString('th-TH')} / 4,000 ตัวอักษร</small>{selected.variables.length > 0 && <div className="scope-note"><span><strong>ตัวแปรที่ใช้ได้</strong><br />{selected.variables.map((variable) => `{${variable}}`).join(' · ')}</span></div>}<div className="scope-note"><span>การแก้ไขมีผลกับงานที่สร้างหลังจากบันทึก งานเดิมในเมนู “งานส่ง LINE” จะไม่ถูกเปลี่ยนย้อนหลัง</span></div>{save.error && <div className="login-error">{save.error.message}</div>}{save.isSuccess && <div className="scope-note"><CircleCheckBig size={18} /><span>บันทึก Template แล้ว</span></div>}<button className="primary" disabled={!content.trim() || content === selected.content || save.isPending}>{save.isPending ? 'กำลังบันทึก…' : 'บันทึก Template'}</button><button className="secondary" type="button" onClick={() => setContent(selected.content)}>คืนค่าก่อนแก้</button></>}
+      </form>
+    </section>
+  </>
+}
+
 export function NotificationJobsPage() {
   const client = useQueryClient()
   const query = useQuery({ queryKey: ['notifications'], queryFn: () => api<NotificationJob[]>('/notifications'), refetchInterval: 5_000 })

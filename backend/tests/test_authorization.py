@@ -7,7 +7,7 @@ from sqlalchemy import select, true
 from app.core.db import get_db
 from app.core.security import create_access_token
 from app.domain.enums import AppointmentStatus, NotificationStatus, PlanningMode, Role
-from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, LineGroupMapping, NextYearPlanDraft, NotificationJob, PMSlot, User
+from app.domain.models import AnnualPlan, Appointment, AuditLog, Hospital, LineGroupMapping, MessageTemplate, NextYearPlanDraft, NotificationJob, PMSlot, User
 from app.main import app
 
 
@@ -106,6 +106,40 @@ def test_admin_can_review_and_retry_blocked_notification(db) -> None:
         retried_pending = client.post(f"/api/v1/notifications/{job.id}/retry", headers=headers)
         assert retried_pending.status_code == 200
         assert retried_pending.json()["status"] == "PENDING"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_admin_can_edit_message_template_with_supported_variables(db) -> None:
+    admin = make_user(db, "admin-template@example.com", Role.ADMIN)
+    client = client_for(db)
+    headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+    try:
+        listed = client.get("/api/v1/message-templates", headers=headers)
+        assert listed.status_code == 200, listed.text
+        proposal = next(item for item in listed.json() if item["template_key"] == "APPOINTMENT_PROPOSAL")
+        content = "แจ้ง {service_type} {equipment_name}\nวันที่ {scheduled_date}"
+        updated = client.patch(
+            "/api/v1/message-templates/APPOINTMENT_PROPOSAL",
+            headers=headers,
+            json={"content": content, "expected_version": proposal["version"]},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["content"] == content
+        stored = db.scalar(select(MessageTemplate).where(
+            MessageTemplate.template_key == "APPOINTMENT_PROPOSAL"
+        ))
+        assert stored.content == content
+        audit = db.scalar(select(AuditLog).where(AuditLog.action == "MESSAGE_TEMPLATE_UPDATED"))
+        assert audit is not None
+
+        invalid = client.patch(
+            "/api/v1/message-templates/APPOINTMENT_PROPOSAL",
+            headers=headers,
+            json={"content": "ทดสอบ {unknown}", "expected_version": updated.json()["version"]},
+        )
+        assert invalid.status_code == 422
+        assert "unknown" in invalid.json()["detail"]
     finally:
         app.dependency_overrides.clear()
 

@@ -1,5 +1,18 @@
 # Test Report
 
+## Message Template และ LINE join — 11 ธันวาคม 2026
+
+| ชุดทดสอบ | ผล |
+|---|---|
+| Webhook `join` ตรวจ signature, ค้นพบกลุ่ม และสร้างคิวแนะนำตัว | ผ่าน |
+| Admin อ่าน/แก้ Template, ตรวจตัวแปร และบันทึก Audit log | ผ่าน |
+| Backend regression บนฐานทดสอบแยก | ผ่าน 81 รายการ |
+| Ruff | ผ่าน |
+| Alembic upgrade จากฐานว่างถึง head | ผ่าน |
+| TypeScript และ Vite production build | ผ่าน |
+
+การทดสอบกับ SQL Server จริงและ LINE จริงต้องรันซ้ำบนเครื่องปลายทางที่มี ODBC Driver และ credentials; ชุดทดสอบนี้ไม่ส่งข้อความออกภายนอก
+
 ## Local UAT — 27 พฤศจิกายน 2026
 
 ทดสอบกับ SQL Server 2022 Developer 16.0.4205.1, ODBC Driver 18 และฐานทดสอบที่ตั้ง compatibility level 110 โดยใช้ข้อมูลจำลอง

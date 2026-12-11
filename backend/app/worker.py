@@ -29,7 +29,11 @@ def process_once() -> int:
                 job.status = NotificationStatus.REVIEW_REQUIRED
                 job.last_error = "การส่ง notification ถูกปิดตามค่าเริ่มต้น"
                 continue
-            if settings.line_allowlist and job.destination_id not in settings.line_allowlist:
+            is_verified_join_welcome = (
+                job.kind == "LINE_TEXT_REPLY"
+                and job.payload.get("source") == "LINE_GROUP_JOIN"
+            )
+            if settings.line_allowlist and job.destination_id not in settings.line_allowlist and not is_verified_join_welcome:
                 job.status = NotificationStatus.REVIEW_REQUIRED
                 job.last_error = "ปลายทางไม่อยู่ใน allowlist"
                 continue
