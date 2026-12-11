@@ -2,8 +2,9 @@ import { FormEvent, ReactNode, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Shell } from './components/Shell'
+import { OperationToast } from './components/OperationToast'
 import { api, login } from './lib/api'
-import { AppointmentsPage, ApprovalQueuePage, Dashboard, DatabaseEntryPage, DraftsPage, EquipmentArchivePage, EquipmentPage, GoogleSyncPage, HospitalsPage, LineGroupsPage, MessageTemplatesPage, NotificationJobsPage, Placeholder, PlannerPage, ReportsPage, SettingsPage, SlotsPage, UsersPage } from './pages'
+import { AppointmentsPage, ApprovalQueuePage, Dashboard, DatabaseEntryPage, DraftsPage, EquipmentArchivePage, EquipmentPage, GoogleSyncPage, HospitalsPage, LineGroupsPage, MessageTemplatesPage, NotificationJobsPage, Placeholder, PlannerPage, ReportsPage, RescheduleRequestsPage, SettingsPage, SlotsPage, UsersPage } from './pages'
 
 const pages: Record<string, string> = {
   'data-entry': 'กรอกข้อมูลฐานข้อมูล', hospitals: 'โรงพยาบาล', equipment: 'ฐานข้อมูลอุปกรณ์', 'equipment-archive': 'Archive อุปกรณ์', planner: 'วางแผน PM รายปี', slots: 'รอบ PM', users: 'ผู้ใช้งานและสิทธิ์',
@@ -66,9 +67,8 @@ function AdminOnly({ children }: { children: ReactNode }) {
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(() => Boolean(localStorage.getItem('ba_access_token')))
-  if (!authenticated) return <LoginPage onSuccess={() => setAuthenticated(true)} />
   return (
-    <Shell onLogout={() => setAuthenticated(false)}>
+    <><OperationToast />{!authenticated ? <LoginPage onSuccess={() => setAuthenticated(true)} /> : <Shell onLogout={() => setAuthenticated(false)}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/data-entry" element={<AdminOnly><DatabaseEntryPage /></AdminOnly>} />
@@ -83,7 +83,7 @@ export default function App() {
         <Route path="/approvals" element={<AdminOnly><ApprovalQueuePage /></AdminOnly>} />
         <Route path="/calendar" element={<AppointmentsPage />} />
         <Route path="/confirmations" element={<AppointmentsPage title="การยืนยันนัด" status="CONFIRMED" />} />
-        <Route path="/reschedules" element={<AppointmentsPage title="คำขอเลื่อนนัด" status="RESCHEDULE_REQUESTED" />} />
+        <Route path="/reschedules" element={<AdminOnly><RescheduleRequestsPage /></AdminOnly>} />
         <Route path="/history" element={<AppointmentsPage title="ประวัตินัดหมาย" />} />
         <Route path="/sheets" element={<GoogleSyncPage />} />
         <Route path="/line-groups" element={<LineGroupsPage />} />
@@ -94,7 +94,7 @@ export default function App() {
         {Object.entries(pages).filter(([path]) => !['data-entry', 'hospitals', 'equipment', 'equipment-archive', 'planner', 'slots', 'users', 'drafts', 'intakes', 'approvals', 'calendar', 'confirmations', 'reschedules', 'history', 'sheets', 'line-groups', 'notifications', 'message-templates', 'reports', 'settings'].includes(path)).map(([path, title]) => <Route key={path} path={`/${path}`} element={<Placeholder title={title} />} />)}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </Shell>
+    </Shell>}</>
   )
 }
 

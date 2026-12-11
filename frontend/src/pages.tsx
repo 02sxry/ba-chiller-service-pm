@@ -1250,6 +1250,9 @@ type AppointmentSummary = {
   equipment_id: string;
   hospital_name: string;
   equipment_name: string;
+  equipment_model: string | null;
+  serial_number: string | null;
+  room_location: string | null;
   plan_year: number;
   planned_month: number;
   scheduled_date: string;
@@ -1259,6 +1262,81 @@ type AppointmentSummary = {
   admin_changed_after_confirmation: boolean;
   notification_warning: boolean;
 };
+
+type RescheduleRequestRecord = {
+  id: string;
+  appointment_id: string;
+  appointment_reference: string;
+  appointment_version: number;
+  hospital_name: string;
+  equipment_name: string;
+  current_date: string;
+  preferred_date: string | null;
+  message: string | null;
+  source_group_id: string;
+  resolved_at: string | null;
+  created_at: string;
+};
+
+export function RescheduleRequestsPage() {
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['reschedule-requests'], queryFn: () => api<RescheduleRequestRecord[]>('/reschedule-requests') })
+  const [selected, setSelected] = useState<RescheduleRequestRecord | null>(null)
+  const [scheduledDate, setScheduledDate] = useState('')
+  const [reason, setReason] = useState('')
+  const approve = useMutation({
+    mutationFn: () => api(`/reschedule-requests/${selected?.id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ scheduled_date: scheduledDate, expected_appointment_version: selected?.appointment_version, reason: reason || null }),
+    }),
+    onSuccess: () => {
+      setSelected(null)
+      setScheduledDate('')
+      setReason('')
+      client.invalidateQueries({ queryKey: ['reschedule-requests'] })
+      client.invalidateQueries({ queryKey: ['appointments'] })
+      client.invalidateQueries({ queryKey: ['dashboard'] })
+      client.invalidateQueries({ queryKey: ['notifications'] })
+    },
+  })
+  const choose = (item: RescheduleRequestRecord) => {
+    setSelected(item)
+    setScheduledDate(item.preferred_date ?? '')
+    setReason(item.message ?? '')
+    approve.reset()
+  }
+  const thaiDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('th-TH', { dateStyle: 'long' })
+
+  return <>
+    <section className="page-heading"><div><p className="eyebrow">RESCHEDULE APPROVAL</p><h1>คำขอเลื่อนนัด</h1><p>ตรวจวันเดิมและวันที่โรงพยาบาลเสนอ ก่อนอนุมัติส่งวันใหม่กลับไปยืนยันอีกครั้ง</p></div></section>
+    <section className={selected ? 'workspace-grid' : undefined}>
+      <article className="panel">
+        <div className="panel-header"><h2>รายการรออนุมัติ</h2><RecordCount total={query.data?.length} label="คำขอ" fetching={query.isFetching} /></div>
+        {query.isLoading && <div className="empty-state">กำลังโหลดคำขอเลื่อนนัด…</div>}
+        {query.isError && <div className="login-error" role="alert">{query.error.message}</div>}
+        <div className="reschedule-list">
+          {query.data?.map((item) => <button className={`reschedule-card${selected?.id === item.id ? ' selected' : ''}`} type="button" key={item.id} onClick={() => choose(item)}>
+            <div><span className="code-chip">{item.appointment_reference}</span><strong>{item.hospital_name}</strong><small>{item.equipment_name}</small></div>
+            <div className="date-change"><span>{thaiDate(item.current_date)}</span><b>→</b><strong>{item.preferred_date ? thaiDate(item.preferred_date) : 'ยังไม่ระบุวันใหม่'}</strong></div>
+            <p>{item.message || 'ไม่มีข้อความเพิ่มเติม'}</p><em>ตรวจและอนุมัติ</em>
+          </button>)}
+        </div>
+        {query.data?.length === 0 && !query.isLoading && <div className="empty-state">ไม่มีคำขอเลื่อนนัดที่ค้างอยู่</div>}
+      </article>
+      {selected && <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); approve.mutate() }}>
+        <span className="panel-kicker">ADMIN APPROVAL</span><h2>อนุมัติวันนัดใหม่</h2>
+        <div className="scope-note"><span><strong>{selected.hospital_name}</strong><br />{selected.equipment_name}<br />วันเดิม {thaiDate(selected.current_date)}</span></div>
+        <label>วันนัดใหม่<input type="date" value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} required /></label>
+        <label>หมายเหตุ<textarea rows={4} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={2000} /></label>
+        <p>เมื่ออนุมัติ ระบบจะสร้าง Revision ใหม่และส่งข้อความ LINE ให้โรงพยาบาลยืนยันวันอีกครั้ง</p>
+        {approve.error && <div className="login-error" role="alert">{approve.error.message}</div>}
+        {approve.isSuccess && <div className="success-note">อนุมัติและสร้างข้อเสนอวันใหม่แล้ว</div>}
+        <button className="primary" disabled={approve.isPending || !scheduledDate}>{approve.isPending ? 'กำลังอนุมัติและเตรียมส่ง LINE…' : 'อนุมัติวันใหม่'}</button>
+        <button className="secondary" type="button" onClick={() => setSelected(null)}>ยกเลิก</button>
+      </form>}
+    </section>
+  </>
+}
 const statusThai: Record<string, string> = {
   DRAFT: "ร่าง",
   PENDING_APPROVAL: "รออนุมัติ",
@@ -1299,6 +1377,10 @@ export function AppointmentsPage({
   );
   const [equipmentId, setEquipmentId] = useState("");
   const [hospitalId, setHospitalId] = useState("");
+  const [search, setSearch] = useState("");
+  const [month, setMonth] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [viewMode, setViewMode] = useState<'agenda' | 'table'>('agenda')
   const [showArchive, setShowArchive] = useState(false)
   const archive = useMutation({ mutationFn: (id: string) => api(`/appointments/${id}`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['appointments'] }); client.invalidateQueries({ queryKey: ['dashboard'] }); client.invalidateQueries({ queryKey: ['notifications'] }) } })
   const remove = useMutation({ mutationFn: (id: string) => api(`/appointments/${id}/permanent`, { method: 'DELETE' }), onSuccess: () => { client.invalidateQueries({ queryKey: ['appointments'] }); client.invalidateQueries({ queryKey: ['dashboard'] }); client.invalidateQueries({ queryKey: ['intakes'] }) } })
@@ -1307,10 +1389,20 @@ export function AppointmentsPage({
       (item) =>
         (showArchive ? item.status === 'CANCELLED' : item.status !== 'CANCELLED') &&
         (!equipmentId || item.equipment_id === equipmentId) &&
-        (!hospitalId || item.hospital_id === hospitalId),
+        (!hospitalId || item.hospital_id === hospitalId) &&
+        (!month || item.scheduled_date.startsWith(month)) &&
+        (!statusFilter || item.status === statusFilter) &&
+        (!search || [item.reference, item.hospital_name, item.equipment_name, item.equipment_model, item.serial_number, item.room_location].some((value) => value?.toLocaleLowerCase('th-TH').includes(search.toLocaleLowerCase('th-TH')))),
     ) ?? [],
-    [query.data, equipmentId, hospitalId, showArchive],
+    [query.data, equipmentId, hospitalId, month, search, showArchive, statusFilter],
   );
+  const monthOptions = useMemo(() => [...new Set(query.data?.map((item) => item.scheduled_date.slice(0, 7)) ?? [])].sort(), [query.data])
+  const agenda = useMemo(() => visible.reduce<Record<string, AppointmentSummary[]>>((groups, item) => {
+    const key = item.scheduled_date.slice(0, 7)
+    ;(groups[key] ??= []).push(item)
+    return groups
+  }, {}), [visible])
+  const thaiDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
   return (
     <>
       <section className="page-heading">
@@ -1327,6 +1419,10 @@ export function AppointmentsPage({
           <RecordCount total={query.data?.length} visible={visible.length} label="นัดหมาย" fetching={query.isFetching} />
         </div>
         <div className="heading-actions filter-row">
+          <label className="search-filter">
+            ค้นหา
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="โรงพยาบาล เครื่อง รุ่น S/N…" />
+          </label>
           <label>
             โรงพยาบาล
             <select
@@ -1362,8 +1458,24 @@ export function AppointmentsPage({
                 ))}
             </select>
           </label>
+          <label>เดือน<select value={month} onChange={(event) => setMonth(event.target.value)}><option value="">ทั้งหมด</option>{monthOptions.map((value) => <option key={value} value={value}>{new Date(`${value}-01T00:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })}</option>)}</select></label>
+          {!status && <label>สถานะ<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">ทั้งหมด</option>{Object.entries(statusThai).filter(([key]) => !['DRAFT', 'PENDING_APPROVAL', 'SUPERSEDED'].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+          <div className="view-toggle" aria-label="รูปแบบการแสดงผล"><button type="button" className={viewMode === 'agenda' ? 'active' : ''} onClick={() => setViewMode('agenda')}>แบบวาระ</button><button type="button" className={viewMode === 'table' ? 'active' : ''} onClick={() => setViewMode('table')}>ตาราง</button></div>
         </div>
-        <div className="responsive-table">
+        {query.isLoading && <div className="empty-state">กำลังโหลดนัดหมาย…</div>}
+        {query.isError && <div className="login-error" role="alert">{query.error.message}</div>}
+        {viewMode === 'agenda' && <div className="appointment-agenda">
+          {Object.entries(agenda).map(([key, items]) => <section className="agenda-month" key={key}>
+            <header><h3>{new Date(`${key}-01T00:00:00`).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })}</h3><span>{items.length.toLocaleString('th-TH')} นัดหมาย</span></header>
+            {items.map((item) => <div className="agenda-row" key={item.id}>
+              <time><strong>{new Date(`${item.scheduled_date}T00:00:00`).toLocaleDateString('th-TH', { day: '2-digit' })}</strong><span>{new Date(`${item.scheduled_date}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'short' })}</span></time>
+              <div><strong>{item.hospital_name}</strong><span>{item.equipment_name}{item.equipment_model ? ` · รุ่น ${item.equipment_model}` : ''}</span><small>{item.serial_number ? `S/N ${item.serial_number}` : 'ไม่ระบุ S/N'}{item.room_location ? ` · ${item.room_location}` : ''}</small></div>
+              <div className="agenda-meta"><span className={`status-pill ${item.status.toLowerCase()}`}>{statusThai[item.status] ?? item.status}</span><small>{item.reference} · Revision #{item.revision_number}</small></div>
+              {me.data?.role === 'ADMIN' && <div className="agenda-action">{item.status === 'CANCELLED' ? <button className="text-button" type="button" onClick={() => window.confirm(`ลบนัด ${item.reference} ถาวรใช่หรือไม่`) && remove.mutate(item.id)}>ลบถาวร</button> : <button className="text-button" type="button" onClick={() => window.confirm(`ยกเลิกนัด ${item.reference} และเก็บเข้า Archive ใช่หรือไม่`) && archive.mutate(item.id)}>Archive</button>}</div>}
+            </div>)}
+          </section>)}
+        </div>}
+        {viewMode === 'table' && <div className="responsive-table">
           <table>
             <thead>
               <tr>
@@ -1383,9 +1495,7 @@ export function AppointmentsPage({
                     <span className="code-chip">{item.reference}</span>
                   </td>
                   <td>
-                    {new Date(
-                      `${item.scheduled_date}T00:00:00`,
-                    ).toLocaleDateString("th-TH", { dateStyle: "medium" })}
+                    {thaiDate(item.scheduled_date)}
                   </td>
                   <td>
                     <strong>{item.hospital_name}</strong>
@@ -1415,7 +1525,7 @@ export function AppointmentsPage({
               ))}
             </tbody>
           </table>
-        </div>
+        </div>}
         {(archive.error || remove.error) && <div className="login-error">{(archive.error || remove.error)?.message}</div>}
         {visible.length === 0 && (
           <div className="empty-state">ยังไม่มีนัดหมายตามตัวกรอง</div>

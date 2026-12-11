@@ -216,6 +216,9 @@ class AppointmentSummary(BaseModel):
     equipment_id: uuid.UUID
     hospital_name: str
     equipment_name: str
+    equipment_model: str | None
+    serial_number: str | None
+    room_location: str | None
     plan_year: int
     planned_month: int
     scheduled_date: date
@@ -246,6 +249,27 @@ class ConfirmRequest(BaseModel):
 class RescheduleRequestInput(ConfirmRequest):
     preferred_date: date | None = None
     message: str | None = Field(default=None, max_length=2000)
+
+
+class RescheduleApprovalRequest(BaseModel):
+    scheduled_date: date
+    expected_appointment_version: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class RescheduleRequestView(BaseModel):
+    id: uuid.UUID
+    appointment_id: uuid.UUID
+    appointment_reference: str
+    appointment_version: int
+    hospital_name: str
+    equipment_name: str
+    current_date: date
+    preferred_date: date | None
+    message: str | None
+    source_group_id: str
+    resolved_at: datetime | None
+    created_at: datetime
 
 
 class DateChangeRequest(BaseModel):

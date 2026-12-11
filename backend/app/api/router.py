@@ -72,7 +72,9 @@ from app.domain.schemas import (
     PlanPreviewRequest,
     PlanPreviewResponse,
     PlanView,
+    RescheduleApprovalRequest,
     RescheduleRequestInput,
+    RescheduleRequestView,
     RevisionView,
     SlotRecommendation,
     SlotView,
@@ -89,6 +91,7 @@ from app.integrations.line import LineQuestionIntent, fetch_line_group_summary, 
 from app.services.appointments import (
     AppointmentError,
     approve_appointment,
+    approve_reschedule_request,
     confirm_appointment,
     request_reschedule,
     technician_date_change,
@@ -1192,6 +1195,58 @@ def change_technician_date(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@router.get("/reschedule-requests", response_model=list[RescheduleRequestView], tags=["appointments"])
+def list_reschedule_requests(
+    db: Db,
+    _: CurrentUser,
+    pending_only: bool = True,
+) -> list[RescheduleRequestView]:
+    query = (
+        select(RescheduleRequest, Appointment, AppointmentRevision, Hospital.hospital_name, Equipment.equipment_name)
+        .join(Appointment, Appointment.id == RescheduleRequest.appointment_id)
+        .join(AppointmentRevision, AppointmentRevision.id == Appointment.current_revision_id)
+        .join(Hospital, Hospital.id == Appointment.hospital_id)
+        .join(Equipment, Equipment.id == Appointment.equipment_id)
+        .order_by(RescheduleRequest.created_at.desc())
+    )
+    if pending_only:
+        query = query.where(RescheduleRequest.resolved_at.is_(None))
+    return [
+        RescheduleRequestView(
+            id=item.id,
+            appointment_id=appointment.id,
+            appointment_reference=f"BA-{str(appointment.id)[:8].upper()}",
+            appointment_version=appointment.version,
+            hospital_name=hospital_name,
+            equipment_name=equipment_name,
+            current_date=revision.scheduled_date,
+            preferred_date=item.preferred_date,
+            message=item.message,
+            source_group_id=item.source_group_id,
+            resolved_at=item.resolved_at,
+            created_at=item.created_at,
+        )
+        for item, appointment, revision, hospital_name, equipment_name in db.execute(query).all()
+    ]
+
+
+@router.post("/reschedule-requests/{request_id}/approve", response_model=RevisionView, tags=["appointments"])
+def approve_reschedule(
+    request_id: uuid.UUID,
+    request: RescheduleApprovalRequest,
+    db: Db,
+    admin: AdminUser,
+) -> AppointmentRevision:
+    try:
+        revision = approve_reschedule_request(db, request_id, request, admin)
+        db.commit()
+        db.refresh(revision)
+        return revision
+    except AppointmentError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.get("/appointments/{appointment_id}/history", response_model=list[RevisionView], tags=["appointments"])
 def appointment_history(appointment_id: uuid.UUID, db: Db, _: CurrentUser) -> list[AppointmentRevision]:
     return list(db.scalars(
@@ -1213,7 +1268,7 @@ def list_appointments(
             Appointment,
             AppointmentRevision,
             Hospital.hospital_name,
-            Equipment.equipment_name,
+            Equipment,
             PMSlot.plan_year,
             PMSlot.planned_month,
             confirmed_revision.c.scheduled_date.label("confirmed_date"),
@@ -1248,7 +1303,10 @@ def list_appointments(
             hospital_id=appointment.hospital_id,
             equipment_id=appointment.equipment_id,
             hospital_name=hospital_name,
-            equipment_name=equipment_name,
+            equipment_name=equipment.equipment_name,
+            equipment_model=equipment.model,
+            serial_number=equipment.serial_number,
+            room_location=equipment.room_location,
             plan_year=row_plan_year,
             planned_month=planned_month,
             scheduled_date=revision.scheduled_date,
@@ -1265,7 +1323,7 @@ def list_appointments(
             appointment,
             revision,
             hospital_name,
-            equipment_name,
+            equipment,
             row_plan_year,
             planned_month,
             confirmed_date,

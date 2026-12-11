@@ -34,8 +34,28 @@ export type Metrics = {
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1'
 const API_TIMEOUT_MS = 20_000
+export const OPERATION_EVENT = 'ba:operation'
+export type OperationDetail = { status: 'loading' | 'success' | 'error'; message: string; id: number }
+let operationId = 0
+
+function operationLabel(path: string, method: string) {
+  if (path === '/auth/token') return 'ตรวจสอบการเข้าสู่ระบบ'
+  if (path.includes('/reschedule-requests/') && path.endsWith('/approve')) return 'อนุมัติคำขอเลื่อนนัด'
+  if (method === 'DELETE') return 'ลบหรือเก็บรายการ'
+  if (method === 'PATCH' || method === 'PUT') return 'บันทึกการแก้ไข'
+  return 'บันทึกข้อมูล'
+}
+
+function announce(detail: OperationDetail) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(OPERATION_EVENT, { detail }))
+}
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method ?? 'GET').toUpperCase()
+  const mutation = method !== 'GET' && method !== 'HEAD'
+  const id = ++operationId
+  const label = operationLabel(path, method)
+  if (mutation) announce({ id, status: 'loading', message: `${label}…` })
   const token = localStorage.getItem('ba_access_token')
   const headers = new Headers(options.headers)
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
@@ -52,8 +72,13 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   try {
     response = await fetch(`${API_BASE}${path}`, { ...options, headers, signal: controller.signal })
   } catch (cause) {
-    if (timedOut) throw new Error('Backend ตอบช้าเกิน 20 วินาที กรุณาตรวจสอบ SQL Server แล้วลองใหม่')
-    if (cause instanceof TypeError) throw new Error('เชื่อมต่อ Backend ไม่สำเร็จ กรุณาตรวจสอบว่า Backend ยังเปิดอยู่')
+    const error = timedOut
+      ? new Error('Backend ตอบช้าเกิน 20 วินาที กรุณาตรวจสอบ SQL Server แล้วลองใหม่')
+      : cause instanceof TypeError
+        ? new Error('เชื่อมต่อ Backend ไม่สำเร็จ กรุณาตรวจสอบว่า Backend ยังเปิดอยู่')
+        : cause
+    if (mutation) announce({ id, status: 'error', message: error instanceof Error ? error.message : `${label}ไม่สำเร็จ` })
+    if (error instanceof Error) throw error
     throw cause
   } finally {
     globalThis.clearTimeout(timeout)
@@ -67,9 +92,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       : typeof detail === 'object' && detail !== null
         ? JSON.stringify(detail)
         : detail ?? 'เกิดข้อผิดพลาด'
+    if (mutation) announce({ id, status: 'error', message: `${label}ไม่สำเร็จ: ${message}` })
     throw new Error(message)
   }
-  return response.json() as Promise<T>
+  const result = await response.json() as T
+  if (mutation) announce({ id, status: 'success', message: `${label}สำเร็จ` })
+  return result
 }
 
 export async function login(username: string, password: string) {

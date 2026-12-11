@@ -20,7 +20,7 @@ from app.domain.models import (
     RescheduleRequest,
     User,
 )
-from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest
+from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest, RescheduleApprovalRequest
 from app.services.audit import record_audit
 from app.services.message_templates import format_thai_short_date, render_message_template
 
@@ -231,6 +231,88 @@ def request_reschedule(
         source="LINE", revision_number=revision.revision_number,
     )
     return appointment
+
+
+def approve_reschedule_request(
+    db: Session,
+    request_id: uuid.UUID,
+    request: RescheduleApprovalRequest,
+    admin: User,
+) -> AppointmentRevision:
+    reschedule = db.scalar(
+        lock_query(select(RescheduleRequest).where(RescheduleRequest.id == request_id), RescheduleRequest, db)
+    )
+    if not reschedule or reschedule.resolved_at:
+        raise AppointmentError("ไม่พบคำขอเลื่อนนัดที่รออนุมัติ")
+    appointment = db.scalar(
+        lock_query(
+            select(Appointment).where(Appointment.id == reschedule.appointment_id),
+            Appointment,
+            db,
+        )
+    )
+    if not appointment:
+        raise AppointmentError("ไม่พบนัดหมาย")
+    if appointment.version != request.expected_appointment_version:
+        raise AppointmentError("นัดหมายถูกแก้ไขแล้ว กรุณาโหลดข้อมูลใหม่")
+    if appointment.status != AppointmentStatus.RESCHEDULE_REQUESTED:
+        raise AppointmentError("นัดหมายนี้ไม่ได้อยู่ในสถานะรออนุมัติเลื่อนนัด")
+    current = db.get(AppointmentRevision, appointment.current_revision_id)
+    if not current or current.id != reschedule.revision_id:
+        raise AppointmentError("คำขอนี้ไม่ใช่ revision ปัจจุบัน")
+    if current.scheduled_date == request.scheduled_date:
+        raise AppointmentError("วันนัดใหม่ต้องต่างจากวันเดิม")
+
+    revision_number = db.scalar(
+        select(func.max(AppointmentRevision.revision_number)).where(
+            AppointmentRevision.appointment_id == appointment.id
+        )
+    ) or 0
+    revision = AppointmentRevision(
+        appointment_id=appointment.id,
+        revision_number=revision_number + 1,
+        scheduled_date=request.scheduled_date,
+        service_type=current.service_type,
+        notes=current.notes,
+        change_source=ChangeSource.HOSPITAL,
+        requested_by=reschedule.source_group_id,
+        approved_by_id=admin.id,
+        reason=request.reason or reschedule.message or "อนุมัติคำขอเลื่อนนัดจากโรงพยาบาล",
+    )
+    db.add(revision)
+    db.flush()
+    appointment.current_revision_id = revision.id
+    appointment.status = AppointmentStatus.PENDING_CONFIRMATION
+    reschedule.resolved_at = datetime.now(UTC)
+
+    raw_token = secrets.token_urlsafe(32)
+    db.add(ActionToken(
+        token_hash=_hash_token(raw_token),
+        appointment_id=appointment.id,
+        revision_id=revision.id,
+        action="CONFIRM_OR_RESCHEDULE",
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+    ))
+    _queue_notification(
+        db,
+        kind="APPOINTMENT_PROPOSAL",
+        destination_id=reschedule.source_group_id,
+        appointment=appointment,
+        revision=revision,
+        action_token=raw_token,
+    )
+    record_audit(
+        db,
+        actor=admin,
+        action="RESCHEDULE_REQUEST_APPROVED",
+        entity_type="appointment",
+        entity_id=appointment.id,
+        old_values={"date": current.scheduled_date.isoformat()},
+        new_values={"date": revision.scheduled_date.isoformat(), "reschedule_request_id": str(reschedule.id)},
+        reason=revision.reason,
+        revision_number=revision.revision_number,
+    )
+    return revision
 
 
 def technician_date_change(

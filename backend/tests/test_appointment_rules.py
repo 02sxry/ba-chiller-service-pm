@@ -17,11 +17,19 @@ from app.domain.models import (
     LineGroupMapping,
     NotificationJob,
     PMSlot,
+    RescheduleRequest,
     User,
 )
-from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest
+from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest, RescheduleApprovalRequest
 from app.main import app
-from app.services.appointments import AppointmentError, approve_appointment, confirm_appointment, technician_date_change
+from app.services.appointments import (
+    AppointmentError,
+    approve_appointment,
+    approve_reschedule_request,
+    confirm_appointment,
+    request_reschedule,
+    technician_date_change,
+)
 
 
 def seed(db):
@@ -105,6 +113,47 @@ def test_duplicate_active_appointment_is_rejected(db) -> None:
     db.flush()
     with pytest.raises(AppointmentError, match="มีนัดอยู่แล้ว"):
         approve_appointment(db, request, admin)
+
+
+def test_admin_can_approve_hospital_reschedule_request(db) -> None:
+    admin, hospital, equipment, slot = seed(db)
+    appointment, token = approve_appointment(
+        db,
+        AppointmentApproveRequest(
+            pm_slot_id=slot.id,
+            scheduled_date=date(2027, 1, 15),
+            hospital_id=hospital.id,
+            equipment_id=equipment.id,
+            service_type="PM",
+            expected_slot_version=slot.version,
+        ),
+        admin,
+    )
+    db.flush()
+    request_reschedule(db, token, "hospital-group", date(2027, 1, 22), "ขอเป็นวันที่ 22")
+    db.flush()
+    reschedule = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id))
+
+    revision = approve_reschedule_request(
+        db,
+        reschedule.id,
+        RescheduleApprovalRequest(
+            scheduled_date=date(2027, 1, 22),
+            expected_appointment_version=appointment.version,
+            reason="โรงพยาบาลขอเปลี่ยนวัน",
+        ),
+        admin,
+    )
+    db.flush()
+
+    assert revision.revision_number == 2
+    assert revision.change_source == ChangeSource.HOSPITAL
+    assert appointment.current_revision_id == revision.id
+    assert appointment.status == AppointmentStatus.PENDING_CONFIRMATION
+    assert reschedule.resolved_at is not None
+    notification = db.scalar(select(NotificationJob).where(NotificationJob.revision_id == revision.id))
+    assert notification.destination_id == "hospital-group"
+    assert notification.payload["actions"]["confirm"].startswith("action=confirm&token=")
 
 
 def test_appointment_must_be_archived_before_permanent_delete(db) -> None:
