@@ -270,6 +270,7 @@ class RescheduleRequestView(BaseModel):
     source_group_id: str
     resolved_at: datetime | None
     created_at: datetime
+    updated_at: datetime
 
 
 class DateChangeRequest(BaseModel):

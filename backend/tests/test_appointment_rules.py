@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -133,6 +133,17 @@ def test_admin_can_approve_hospital_reschedule_request(db) -> None:
     request_reschedule(db, token, "hospital-group", date(2027, 1, 22), "ขอเป็นวันที่ 22")
     db.flush()
     reschedule = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id))
+
+    with pytest.raises(AppointmentError, match="ย้อนหลังเกิน 30 วัน"):
+        approve_reschedule_request(
+            db,
+            reschedule.id,
+            RescheduleApprovalRequest(
+                scheduled_date=reschedule.created_at.date() - timedelta(days=31),
+                expected_appointment_version=appointment.version,
+            ),
+            admin,
+        )
 
     revision = approve_reschedule_request(
         db,

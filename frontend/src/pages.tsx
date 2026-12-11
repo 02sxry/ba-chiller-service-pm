@@ -1276,6 +1276,7 @@ type RescheduleRequestRecord = {
   source_group_id: string;
   resolved_at: string | null;
   created_at: string;
+  updated_at: string;
 };
 
 export function RescheduleRequestsPage() {
@@ -1306,6 +1307,9 @@ export function RescheduleRequestsPage() {
     approve.reset()
   }
   const thaiDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('th-TH', { dateStyle: 'long' })
+  const minimumDate = selected
+    ? new Date(new Date(selected.updated_at).getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    : ''
 
   return <>
     <section className="page-heading"><div><p className="eyebrow">RESCHEDULE APPROVAL</p><h1>คำขอเลื่อนนัด</h1><p>ตรวจวันเดิมและวันที่โรงพยาบาลเสนอ ก่อนอนุมัติส่งวันใหม่กลับไปยืนยันอีกครั้ง</p></div></section>
@@ -1326,7 +1330,7 @@ export function RescheduleRequestsPage() {
       {selected && <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); approve.mutate() }}>
         <span className="panel-kicker">ADMIN APPROVAL</span><h2>อนุมัติวันนัดใหม่</h2>
         <div className="scope-note"><span><strong>{selected.hospital_name}</strong><br />{selected.equipment_name}<br />วันเดิม {thaiDate(selected.current_date)}</span></div>
-        <label>วันนัดใหม่<input type="date" value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} required /></label>
+        <label>วันนัดใหม่<input type="date" min={minimumDate} value={scheduledDate} onChange={(event) => setScheduledDate(event.target.value)} required /><small>เลือกย้อนหลังได้ไม่เกิน 30 วันนับจากวันที่รับคำขอ</small></label>
         <label>หมายเหตุ<textarea rows={4} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={2000} /></label>
         <p>เมื่ออนุมัติ ระบบจะสร้าง Revision ใหม่และส่งข้อความ LINE ให้โรงพยาบาลยืนยันวันอีกครั้ง</p>
         {approve.error && <div className="login-error" role="alert">{approve.error.message}</div>}

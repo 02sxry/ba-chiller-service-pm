@@ -92,6 +92,7 @@ from app.services.appointments import (
     AppointmentError,
     approve_appointment,
     approve_reschedule_request,
+    capture_reschedule_date,
     confirm_appointment,
     request_reschedule,
     technician_date_change,
@@ -105,11 +106,12 @@ from app.services.drafts import (
     match_hospital_draft,
 )
 from app.services.google_sync import SyncError, process_hospital_submission, process_outbound_event
-from app.services.intake import create_text_intake, parse_excel
+from app.services.intake import create_text_intake, parse_excel, parse_thai_date
 from app.services.matching import match_equipment, match_hospitals, normalize_name, recommend_slots
 from app.services.message_templates import (
     MESSAGE_TEMPLATE_DEFINITIONS,
     ensure_message_templates,
+    format_thai_short_date,
     render_message_template,
     validate_template_content,
 )
@@ -1225,6 +1227,7 @@ def list_reschedule_requests(
             source_group_id=item.source_group_id,
             resolved_at=item.resolved_at,
             created_at=item.created_at,
+            updated_at=item.updated_at,
         )
         for item, appointment, revision, hospital_name, equipment_name in db.execute(query).all()
     ]
@@ -1585,6 +1588,12 @@ async def line_webhook(
                 bool_filter(LineGroupMapping.active, True),
             )) if group_id else None
             message_text = event["message"].get("text", "")
+            message_received_at = (
+                datetime.fromtimestamp(event["timestamp"] / 1000, UTC)
+                if event.get("timestamp")
+                else datetime.now(UTC)
+            )
+            proposed_reschedule_date, _ = parse_thai_date(message_text, message_received_at)
             intent = parse_line_question(message_text)
             if not mapping:
                 action_results.append({"event_id": event_id, "result": "UNAUTHORIZED_GROUP"})
@@ -1598,6 +1607,40 @@ async def line_webhook(
                 action_results.append({"event_id": event_id, "result": f"TECHNICIAN_INTAKE_{intake.state.value}"})
             elif mapping.group_type != "HOSPITAL" or not mapping.hospital_id:
                 action_results.append({"event_id": event_id, "result": "UNAUTHORIZED_GROUP"})
+            elif proposed_reschedule_date is not None:
+                try:
+                    captured = capture_reschedule_date(
+                        db,
+                        group_id,
+                        proposed_reschedule_date,
+                        message_text,
+                        message_received_at,
+                    )
+                    if captured is None:
+                        action_results.append({"event_id": event_id, "result": "UNKNOWN_QUESTION"})
+                    else:
+                        db.add(NotificationJob(
+                            idempotency_key=f"LINE_RESCHEDULE_DATE:{event_id}",
+                            kind="LINE_TEXT_REPLY",
+                            destination_id=group_id,
+                            payload={
+                                "text": (
+                                    f"ระบบได้รับวันที่เสนอใหม่ {format_thai_short_date(proposed_reschedule_date)} แล้ว "
+                                    "และส่งให้ผู้ดูแลตรวจสอบก่อนยืนยันนัดหมายครับ"
+                                )
+                            },
+                            status=NotificationStatus.PENDING,
+                        ))
+                        action_results.append({"event_id": event_id, "result": "RESCHEDULE_DATE_CAPTURED"})
+                except AppointmentError as exc:
+                    db.add(NotificationJob(
+                        idempotency_key=f"LINE_RESCHEDULE_DATE:{event_id}",
+                        kind="LINE_TEXT_REPLY",
+                        destination_id=group_id,
+                        payload={"text": f"ไม่สามารถรับวันที่เสนอใหม่ได้: {exc} กรุณาส่งวันที่ใหม่ครับ"},
+                        status=NotificationStatus.PENDING,
+                    ))
+                    action_results.append({"event_id": event_id, "result": f"RESCHEDULE_DATE_REJECTED: {exc}"})
             elif intent == LineQuestionIntent.HELP:
                 db.add(NotificationJob(
                     idempotency_key=f"LINE_QA:{event_id}", kind="LINE_TEXT_REPLY", destination_id=group_id,

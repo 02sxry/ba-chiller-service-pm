@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import create_access_token
-from app.domain.enums import PlanningMode, Role
+from app.domain.enums import AppointmentStatus, PlanningMode, Role
 from app.domain.models import (
     AnnualPlan,
     DiscoveredLineGroup,
@@ -21,10 +21,13 @@ from app.domain.models import (
     LineGroupMapping,
     NotificationJob,
     PMSlot,
+    RescheduleRequest,
     ScheduleIntake,
     User,
 )
+from app.domain.schemas import AppointmentApproveRequest
 from app.main import app
+from app.services.appointments import approve_appointment
 
 
 def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
@@ -168,5 +171,89 @@ def test_verified_join_event_discovers_group_and_queues_welcome(db, monkeypatch)
             assert welcome.destination_id == "uat-new-group"
             assert welcome.payload["source"] == "LINE_GROUP_JOIN"
             assert "BA_PMnotification" in welcome.payload["text"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, monkeypatch) -> None:
+    secret = "test-line-reschedule-secret"
+    monkeypatch.setattr(get_settings(), "line_channel_secret", secret)
+    admin = User(username="reschedule-admin", email="reschedule@local.dev", password_hash="unused", display_name="Admin", role=Role.ADMIN)
+    hospital = Hospital(hospital_code="RES-H1", hospital_name="โรงพยาบาลทดสอบเลื่อนนัด")
+    equipment = Equipment(equipment_code="RES-E1", hospital=hospital, equipment_name="Chiller")
+    db.add_all([admin, hospital, equipment])
+    db.flush()
+    plan = AnnualPlan(
+        equipment_id=equipment.id,
+        plan_year=2026,
+        annual_frequency=1,
+        planning_mode=PlanningMode.AUTOMATIC,
+        start_month=12,
+        planned_months=[12],
+        approved_by_id=admin.id,
+    )
+    slot = PMSlot(plan=plan, equipment_id=equipment.id, plan_year=2026, planned_month=12)
+    db.add_all([slot, LineGroupMapping(line_group_id="reschedule-hospital", group_type="HOSPITAL", hospital_id=hospital.id)])
+    db.flush()
+    appointment, token = approve_appointment(
+        db,
+        AppointmentApproveRequest(
+            pm_slot_id=slot.id,
+            scheduled_date="2026-12-15",
+            hospital_id=hospital.id,
+            equipment_id=equipment.id,
+            expected_slot_version=slot.version,
+        ),
+        admin,
+    )
+    db.flush()
+
+    def override_db():
+        yield db
+
+    def send(client: TestClient, event: dict) -> dict:
+        body = json.dumps({"events": [event]}, ensure_ascii=False).encode()
+        signature = base64.b64encode(hmac.new(secret.encode(), body, hashlib.sha256).digest()).decode()
+        response = client.post(
+            "/api/v1/line/webhook",
+            headers={"X-Line-Signature": signature, "Content-Type": "application/json"},
+            content=body,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            requested = send(client, {
+                "webhookEventId": "reschedule-click",
+                "type": "postback",
+                "timestamp": int(datetime(2026, 12, 11, tzinfo=UTC).timestamp() * 1000),
+                "source": {"type": "group", "groupId": "reschedule-hospital"},
+                "postback": {"data": f"action=reschedule&token={token}"},
+            })
+            assert requested["actions"][0]["result"] == "RESCHEDULE_REQUESTED"
+
+            captured = send(client, {
+                "webhookEventId": "reschedule-date",
+                "type": "message",
+                "timestamp": int(datetime(2026, 12, 11, 8, tzinfo=UTC).timestamp() * 1000),
+                "source": {"type": "group", "groupId": "reschedule-hospital"},
+                "message": {"type": "text", "text": "สะดวกวันที่ 20/12/69 ครับ"},
+            })
+            assert captured["actions"][0]["result"] == "RESCHEDULE_DATE_CAPTURED"
+            reschedule = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id))
+            assert reschedule.preferred_date.isoformat() == "2026-12-20"
+            assert appointment.status == AppointmentStatus.RESCHEDULE_REQUESTED
+
+            rejected = send(client, {
+                "webhookEventId": "reschedule-date-too-old",
+                "type": "message",
+                "timestamp": int(datetime(2026, 12, 11, 8, 5, tzinfo=UTC).timestamp() * 1000),
+                "source": {"type": "group", "groupId": "reschedule-hospital"},
+                "message": {"type": "text", "text": "เปลี่ยนเป็น 1/10/69"},
+            })
+            assert rejected["actions"][0]["result"].startswith("RESCHEDULE_DATE_REJECTED")
+            assert reschedule.preferred_date.isoformat() == "2026-12-20"
     finally:
         app.dependency_overrides.clear()
