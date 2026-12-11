@@ -151,6 +151,9 @@ class SlotView(ORMModel):
 class ParsedSchedule(BaseModel):
     proposed_date: date | None = None
     hospital_text: str | None = None
+    hospital_match_id: uuid.UUID | None = None
+    hospital_match_label: str | None = None
+    hospital_match_score: int | None = None
     equipment_text: str | None = None
     technician_text: str | None = None
     notes: str | None = None

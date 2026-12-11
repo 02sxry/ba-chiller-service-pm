@@ -58,6 +58,14 @@ def test_parse_easy_technician_pattern_without_year() -> None:
     assert parsed.ambiguous is False
 
 
+def test_date_without_year_always_uses_current_bangkok_year() -> None:
+    parsed = parse_line_text(
+        "ภูมิพล Xstrahl # 1/11",
+        datetime(2026, 12, 11, tzinfo=UTC),
+    )
+    assert parsed.proposed_date == date(2026, 11, 1)
+
+
 def test_parse_compact_technician_pattern_without_hash_or_space() -> None:
     parsed = parse_line_text(
         "ขอนแก่นXstrahl 26/12",

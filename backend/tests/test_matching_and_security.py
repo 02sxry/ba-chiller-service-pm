@@ -1,9 +1,11 @@
 import base64
 import hashlib
 import hmac
+from datetime import UTC, date, datetime
 
 from app.domain.models import Hospital, HospitalAlias
 from app.integrations.line import build_flex_message, verify_signature
+from app.services.intake import create_text_intake
 from app.services.matching import circular_month_distance, match_hospitals, normalize_name
 
 
@@ -28,6 +30,23 @@ def test_hospital_typo_still_produces_confident_suggestion(db) -> None:
     best = match_hospitals(db, "ภูมพล")[0]
     assert best.record_id == hospital.id
     assert best.score >= 65
+
+
+def test_intake_stores_confident_hospital_typo_match_and_current_year(db) -> None:
+    hospital = Hospital(hospital_code="MATCH-H3", hospital_name="โรงพยาบาลภูมิพลอดุลยเดช")
+    db.add(hospital)
+    db.flush()
+    intake = create_text_intake(
+        db,
+        "typo-hospital-current-year",
+        "ภูมพล Xstrahl # 1/11",
+        datetime(2026, 12, 11, tzinfo=UTC),
+    )
+    assert intake.parsed_data["hospital_text"] == "ภูมพล"
+    assert intake.parsed_data["hospital_match_id"] == str(hospital.id)
+    assert intake.parsed_data["hospital_match_label"] == hospital.hospital_name
+    assert intake.parsed_data["hospital_match_score"] >= 65
+    assert intake.parsed_data["proposed_date"] == date(2026, 11, 1).isoformat()
 
 
 def test_circular_month_distance() -> None:

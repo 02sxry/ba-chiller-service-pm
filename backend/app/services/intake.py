@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.domain.enums import IntakeState
 from app.domain.models import ScheduleIntake
 from app.domain.schemas import ParsedSchedule
+from app.services.matching import Match, match_hospitals
 
 THAI_MONTH_NAMES = {
     "มกราคม": 1, "ม.ค.": 1, "มค": 1,
@@ -44,14 +45,33 @@ def _short_pattern_year(year_text: str) -> int:
 
 
 def _infer_year(day: int, month: int, received_at: datetime) -> int:
-    """Infer the next upcoming year for shorthand dates without a year."""
+    """Use the current Bangkok calendar year when a technician omits the year."""
     bangkok_date = received_at.astimezone(ZoneInfo("Asia/Bangkok")).date()
-    year = bangkok_date.year
-    try:
-        candidate = date(year, month, day)
-    except ValueError:
-        return year
-    return year + 1 if candidate < bangkok_date else year
+    return bangkok_date.year
+
+
+def _confident_hospital_match(matches: list[Match]) -> Match | None:
+    if not matches:
+        return None
+    best = matches[0]
+    second = matches[1] if len(matches) > 1 else None
+    if best.score < 65:
+        return None
+    if best.score >= 85 or second is None or best.score - second.score >= 8:
+        return best
+    return None
+
+
+def _attach_hospital_matches(db: Session, rows: list[ParsedSchedule]) -> None:
+    """Persist a safe fuzzy suggestion while keeping the technician's original text."""
+    for row in rows:
+        source_text = row.hospital_text or row.notes or ""
+        best = _confident_hospital_match(match_hospitals(db, source_text)) if source_text else None
+        if best is None:
+            continue
+        row.hospital_match_id = best.record_id
+        row.hospital_match_label = best.label
+        row.hospital_match_score = best.score
 
 
 def parse_thai_date(
@@ -220,6 +240,7 @@ def create_text_intake(db: Session, event_id: str, text: str, received_at: datet
     if existing:
         return existing
     parsed_rows = parse_line_texts(text, received_at)
+    _attach_hospital_matches(db, parsed_rows)
     parsed = parsed_rows[0]
     parsed_data = parsed.model_dump(mode="json") if len(parsed_rows) == 1 else {
         "pattern": "TECHNICIAN_SHORT_LIST",

@@ -1425,13 +1425,13 @@ export function AppointmentsPage({
   );
 }
 
-type IntakeItem = { hospital_text?: string | null; equipment_text?: string | null; proposed_date?: string | null; notes?: string | null; appointment_id?: string }
+type IntakeItem = { hospital_text?: string | null; hospital_match_id?: string | null; hospital_match_label?: string | null; hospital_match_score?: number | null; equipment_text?: string | null; proposed_date?: string | null; notes?: string | null; appointment_id?: string }
 type Intake = { id: string; source_event_id: string; raw_text: string | null; parsed_data: IntakeItem & { items?: IntakeItem[] }; state: string; validation_errors: string[] }
 type IntakeSelection = { intakeId: string; index: number; item: IntakeItem }
 type MatchSuggestion = { record_id: string; label: string; score: number }
 
 function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelection; onSuccess: () => void }) {
-  const [hospitalId, setHospitalId] = useState('')
+  const [hospitalId, setHospitalId] = useState(selection.item.hospital_match_id ?? '')
   const [equipmentId, setEquipmentId] = useState('')
   const [slotId, setSlotId] = useState('')
   const [date, setDate] = useState(selection.item.proposed_date ?? '')
@@ -1554,7 +1554,10 @@ export function ApprovalQueuePage() {
         {query.isError && <div className="login-error" role="alert">{query.error.message}</div>}
         <div className="data-list">
           {intakeRows.map(({ intake, item, index }) => {
-            const label = [item.hospital_text, item.equipment_text, item.proposed_date].filter(Boolean).join(' · ')
+            const hospitalLabel = item.hospital_match_label
+              ? `${item.hospital_match_label}${item.hospital_text && item.hospital_text !== item.hospital_match_label ? ` (จาก “${item.hospital_text}”)` : ''}`
+              : item.hospital_text
+            const label = [hospitalLabel, item.equipment_text, item.proposed_date].filter(Boolean).join(' · ')
             const canApprove = !item.appointment_id && ['PARSED', 'NEEDS_REVIEW', 'READY_FOR_APPROVAL'].includes(intake.state)
             return <div key={`${intake.id}:${index}`}>
               <p><strong>{label || item.notes || intake.raw_text || intake.source_event_id}</strong>
