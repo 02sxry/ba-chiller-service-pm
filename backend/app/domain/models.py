@@ -279,6 +279,7 @@ class NotificationJob(IdMixin, TimestampMixin, VersionMixin, Base):
         Enum(NotificationStatus, name="notification_status"), default=NotificationStatus.PENDING
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    first_push_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Write queue timestamps from the application in UTC. SQL Server's
     # CURRENT_TIMESTAMP follows the host timezone and can delay the worker.
     available_at: Mapped[datetime] = mapped_column(

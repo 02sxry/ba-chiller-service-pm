@@ -1271,6 +1271,7 @@ type RescheduleRequestRecord = {
   hospital_name: string;
   equipment_name: string;
   current_date: string;
+  minimum_date: string;
   preferred_date: string | null;
   message: string | null;
   source_group_id: string;
@@ -1307,9 +1308,7 @@ export function RescheduleRequestsPage() {
     approve.reset()
   }
   const thaiDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('th-TH', { dateStyle: 'long' })
-  const minimumDate = selected
-    ? new Date(new Date(selected.updated_at).getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-    : ''
+  const minimumDate = selected?.minimum_date ?? ''
 
   return <>
     <section className="page-heading"><div><p className="eyebrow">RESCHEDULE APPROVAL</p><h1>คำขอเลื่อนนัด</h1><p>ตรวจวันเดิมและวันที่โรงพยาบาลเสนอ ก่อนอนุมัติส่งวันใหม่กลับไปยืนยันอีกครั้ง</p></div></section>

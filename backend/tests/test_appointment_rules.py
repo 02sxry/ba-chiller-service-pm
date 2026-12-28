@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,8 +28,14 @@ from app.services.appointments import (
     approve_reschedule_request,
     confirm_appointment,
     request_reschedule,
+    reschedule_cutoff,
     technician_date_change,
 )
+
+
+def test_reschedule_cutoff_changes_at_bangkok_midnight() -> None:
+    assert reschedule_cutoff(datetime(2026, 12, 10, 16, 59, tzinfo=UTC)) == date(2026, 11, 10)
+    assert reschedule_cutoff(datetime(2026, 12, 10, 17, tzinfo=UTC)) == date(2026, 11, 11)
 
 
 def seed(db):

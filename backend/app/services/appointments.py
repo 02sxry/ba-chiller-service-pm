@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -23,6 +24,7 @@ from app.domain.models import (
 )
 from app.domain.schemas import AppointmentApproveRequest, DateChangeRequest, RescheduleApprovalRequest
 from app.services.audit import record_audit
+from app.services.intake import THAI_MONTH_NAMES, parse_thai_date
 from app.services.message_templates import format_thai_short_date, render_message_template
 
 
@@ -33,14 +35,14 @@ class AppointmentError(ValueError):
 RESCHEDULE_LOOKBACK_DAYS = 30
 
 
-def _reschedule_cutoff(received_at: datetime) -> date:
+def reschedule_cutoff(received_at: datetime) -> date:
     if received_at.tzinfo is None:
         received_at = received_at.replace(tzinfo=UTC)
     return received_at.astimezone(ZoneInfo("Asia/Bangkok")).date() - timedelta(days=RESCHEDULE_LOOKBACK_DAYS)
 
 
 def _validate_reschedule_date(preferred_date: date, received_at: datetime) -> None:
-    if preferred_date < _reschedule_cutoff(received_at):
+    if preferred_date < reschedule_cutoff(received_at):
         raise AppointmentError("วันที่เสนอใหม่ย้อนหลังเกิน 30 วันนับจากวันที่ระบบได้รับคำขอ")
 
 
@@ -224,8 +226,9 @@ def request_reschedule(
     preferred_date: date | None,
     message: str | None,
 ) -> Appointment:
+    received_at = datetime.now(UTC)
     if preferred_date:
-        _validate_reschedule_date(preferred_date, datetime.now(UTC))
+        _validate_reschedule_date(preferred_date, received_at)
     action_token, appointment, revision = _validate_action_token(
         db,
         token,
@@ -240,6 +243,7 @@ def request_reschedule(
         preferred_date=preferred_date,
         message=message,
         source_group_id=line_group_id,
+        created_at=received_at,
     ))
     record_audit(
         db, actor=None, actor_label=line_group_id, action="HOSPITAL_RESCHEDULE_REQUESTED",
@@ -250,29 +254,71 @@ def request_reschedule(
     return appointment
 
 
+_RESCHEDULE_DATE_REPLY = re.compile(
+    r"(?:(BA-[0-9A-F]{8})\s*[:#]?\s+)?"
+    r"(?:สะดวก(?:เป็น)?(?:วันที่)?\s*|เปลี่ยนเป็น\s*|ขอ(?:เลื่อน)?เป็น\s*)?"
+    r"(?:วันที่\s*)?"
+    rf"(\d{{1,2}}[/-]\d{{1,2}}(?:[/-](?:\d{{2}}|\d{{4}}))?|"
+    rf"\d{{1,2}}\s*(?:{'|'.join(map(re.escape, THAI_MONTH_NAMES))})(?:\s*(?:\d{{2}}|\d{{4}}))?)"
+    r"\s*(?:ครับ|ค่ะ|คะ)?",
+    re.IGNORECASE,
+)
+
+
 def capture_reschedule_date(
     db: Session,
     line_group_id: str,
-    preferred_date: date,
+    hospital_id: uuid.UUID,
     message: str,
     received_at: datetime,
 ) -> RescheduleRequest | None:
-    reschedule = db.scalar(
+    match = _RESCHEDULE_DATE_REPLY.fullmatch(message.strip())
+    if not match:
+        return None
+    reference, date_text = match.groups()
+    rows = db.scalars(
         select(RescheduleRequest)
         .join(Appointment, Appointment.id == RescheduleRequest.appointment_id)
         .where(
             RescheduleRequest.source_group_id == line_group_id,
             RescheduleRequest.resolved_at.is_(None),
             Appointment.status == AppointmentStatus.RESCHEDULE_REQUESTED,
+            Appointment.hospital_id == hospital_id,
+            Appointment.current_revision_id == RescheduleRequest.revision_id,
         )
         .order_by(RescheduleRequest.created_at.desc())
-    )
-    if not reschedule:
+    ).all()
+    if not rows:
         return None
-    _validate_reschedule_date(preferred_date, received_at)
+    references = {row.appointment_id: f"BA-{str(row.appointment_id)[:8].upper()}" for row in rows}
+    candidates = [row for row in rows if not reference or references[row.appointment_id] == reference.upper()]
+    if len(candidates) != 1:
+        examples = ", ".join(dict.fromkeys(references.values()))
+        raise AppointmentError(f"กรุณาระบุเลขอ้างอิงนัด ({examples}) ตามด้วยวันที่ เช่น {next(iter(references.values()))} 20/12")
+    reschedule = db.scalar(lock_query(
+        select(RescheduleRequest).where(RescheduleRequest.id == candidates[0].id).execution_options(populate_existing=True),
+        RescheduleRequest,
+        db,
+    ))
+    appointment = db.scalar(lock_query(
+        select(Appointment).where(Appointment.id == reschedule.appointment_id), Appointment, db,
+    )) if reschedule else None
+    if not reschedule or reschedule.resolved_at or not appointment or (
+        appointment.status != AppointmentStatus.RESCHEDULE_REQUESTED
+        or appointment.current_revision_id != reschedule.revision_id
+    ):
+        return None
+    if reschedule.preferred_date and not reference:
+        raise AppointmentError(f"หากต้องการแก้วันที่ กรุณาระบุ {references[appointment.id]} ตามด้วยวันที่ใหม่")
+    preferred_date, _ = parse_thai_date(date_text, received_at)
+    if not preferred_date:
+        raise AppointmentError("วันที่ไม่ถูกต้อง")
+    _validate_reschedule_date(preferred_date, reschedule.created_at)
+    if preferred_date == db.get(AppointmentRevision, reschedule.revision_id).scheduled_date:
+        raise AppointmentError("วันนัดใหม่ต้องต่างจากวันเดิม")
     reschedule.preferred_date = preferred_date
     reschedule.message = message
-    reschedule.updated_at = received_at
+    appointment.version += 1
     record_audit(
         db,
         actor=None,
@@ -315,7 +361,7 @@ def approve_reschedule_request(
         raise AppointmentError("คำขอนี้ไม่ใช่ revision ปัจจุบัน")
     if current.scheduled_date == request.scheduled_date:
         raise AppointmentError("วันนัดใหม่ต้องต่างจากวันเดิม")
-    _validate_reschedule_date(request.scheduled_date, reschedule.updated_at)
+    _validate_reschedule_date(request.scheduled_date, reschedule.created_at)
 
     revision_number = db.scalar(
         select(func.max(AppointmentRevision.revision_number)).where(

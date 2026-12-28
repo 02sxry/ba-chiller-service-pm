@@ -43,4 +43,8 @@ GOOGLE_USE_REAL_PROVIDER=false
 5. เมื่ออนุมัติการส่งจริงแล้วจึงตั้ง `NOTIFICATION_KILL_SWITCH=false`
 6. ส่งข้อความทดสอบไปยังกลุ่มทดสอบที่อยู่ใน allowlist ก่อนเปิดกลุ่มโรงพยาบาล
 
+สำหรับเวอร์ชันที่ใช้ LINE retry key ให้รัน `python -m alembic upgrade head` จากโฟลเดอร์ `backend` ก่อนเปิด Backend และ Worker เวอร์ชันใหม่
+ระบุ Group ID ใน `LINE_DESTINATION_ALLOWLIST` ให้ครบ รวมกลุ่มที่ต้องการให้บอททักทายตอนเข้ากลุ่ม
+Worker จะพักงานที่เคยลองส่งก่อนอัปเดตและยังไม่ทราบผล รวมถึงงานที่หมดช่วงเวลาของ retry key ให้ตรวจข้อความในกลุ่มและหน้า “งานส่ง LINE” ก่อนดำเนินการต่อ
+
 หากพบข้อความผิดปลายทาง งานค้าง หรือข้อมูลไม่ตรง ให้เปิด Kill switch ทันที แล้วตรวจ Notification jobs และ Audit log ก่อนเปิดใหม่

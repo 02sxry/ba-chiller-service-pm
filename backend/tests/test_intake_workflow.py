@@ -3,15 +3,18 @@ import hashlib
 import hmac
 import json
 import uuid
-from datetime import UTC, datetime
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app import worker
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import create_access_token
-from app.domain.enums import AppointmentStatus, PlanningMode, Role
+from app.domain.enums import AppointmentStatus, NotificationStatus, PlanningMode, Role
 from app.domain.models import (
     AnnualPlan,
     DiscoveredLineGroup,
@@ -26,8 +29,9 @@ from app.domain.models import (
     User,
 )
 from app.domain.schemas import AppointmentApproveRequest
+from app.integrations.line import ProviderResult
 from app.main import app
-from app.services.appointments import approve_appointment
+from app.services.appointments import approve_appointment, reschedule_cutoff
 
 
 def test_signed_technician_intake_can_be_approved_once(db, monkeypatch) -> None:
@@ -193,7 +197,8 @@ def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, 
         approved_by_id=admin.id,
     )
     slot = PMSlot(plan=plan, equipment_id=equipment.id, plan_year=2026, planned_month=12)
-    db.add_all([slot, LineGroupMapping(line_group_id="reschedule-hospital", group_type="HOSPITAL", hospital_id=hospital.id)])
+    other_slot = PMSlot(plan=plan, equipment_id=equipment.id, plan_year=2026, planned_month=11)
+    db.add_all([slot, other_slot, LineGroupMapping(line_group_id="reschedule-hospital", group_type="HOSPITAL", hospital_id=hospital.id)])
     db.flush()
     appointment, token = approve_appointment(
         db,
@@ -203,6 +208,14 @@ def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, 
             hospital_id=hospital.id,
             equipment_id=equipment.id,
             expected_slot_version=slot.version,
+        ),
+        admin,
+    )
+    other, other_token = approve_appointment(
+        db,
+        AppointmentApproveRequest(
+            pm_slot_id=other_slot.id, scheduled_date="2026-11-15", hospital_id=hospital.id,
+            equipment_id=equipment.id, expected_slot_version=other_slot.version,
         ),
         admin,
     )
@@ -233,17 +246,45 @@ def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, 
                 "postback": {"data": f"action=reschedule&token={token}"},
             })
             assert requested["actions"][0]["result"] == "RESCHEDULE_REQUESTED"
+            requested_again = send(client, {
+                "webhookEventId": "reschedule-click-other", "type": "postback",
+                "source": {"type": "group", "groupId": "reschedule-hospital"},
+                "postback": {"data": f"action=reschedule&token={other_token}"},
+            })
+            assert requested_again["actions"][0]["result"] == "RESCHEDULE_REQUESTED"
+            reschedule = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id))
+            other_request = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == other.id))
+            cutoff = reschedule_cutoff(reschedule.created_at)
+            if cutoff.isoformat() == "2026-12-15":
+                cutoff += timedelta(days=1)
+            reference = f"BA-{str(appointment.id)[:8].upper()}"
+            date_text = cutoff.strftime("%d/%m/%Y")
+            message_event = {
+                "type": "message", "source": {"type": "group", "groupId": "reschedule-hospital"},
+            }
+            ambiguous = send(client, {
+                **message_event, "webhookEventId": "reschedule-ambiguous",
+                "message": {"type": "text", "text": date_text},
+            })
+            assert "เลขอ้างอิง" in ambiguous["actions"][0]["result"]
+            assert reschedule.preferred_date is None and other_request.preferred_date is None
+            chat = send(client, {
+                **message_event, "webhookEventId": "reschedule-chat",
+                "message": {"type": "text", "text": f"ส่งเอกสาร {date_text} แล้วครับ"},
+            })
+            assert chat["actions"][0]["result"] == "UNKNOWN_QUESTION"
 
             captured = send(client, {
                 "webhookEventId": "reschedule-date",
                 "type": "message",
                 "timestamp": int(datetime(2026, 12, 11, 8, tzinfo=UTC).timestamp() * 1000),
                 "source": {"type": "group", "groupId": "reschedule-hospital"},
-                "message": {"type": "text", "text": "สะดวกวันที่ 20/12/69 ครับ"},
+                "message": {"type": "text", "text": f"{reference} สะดวกวันที่ {date_text} ครับ"},
             })
             assert captured["actions"][0]["result"] == "RESCHEDULE_DATE_CAPTURED"
             reschedule = db.scalar(select(RescheduleRequest).where(RescheduleRequest.appointment_id == appointment.id))
-            assert reschedule.preferred_date.isoformat() == "2026-12-20"
+            assert reschedule.preferred_date == cutoff
+            assert other_request.preferred_date is None
             assert appointment.status == AppointmentStatus.RESCHEDULE_REQUESTED
 
             rejected = send(client, {
@@ -251,9 +292,49 @@ def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, 
                 "type": "message",
                 "timestamp": int(datetime(2026, 12, 11, 8, 5, tzinfo=UTC).timestamp() * 1000),
                 "source": {"type": "group", "groupId": "reschedule-hospital"},
-                "message": {"type": "text", "text": "เปลี่ยนเป็น 1/10/69"},
+                "message": {"type": "text", "text": f"{reference} {(reschedule_cutoff(reschedule.created_at) - timedelta(days=1)):%d/%m/%Y}"},
             })
             assert rejected["actions"][0]["result"].startswith("RESCHEDULE_DATE_REJECTED")
-            assert reschedule.preferred_date.isoformat() == "2026-12-20"
+            assert "ย้อนหลังเกิน 30 วัน" in rejected["actions"][0]["result"]
+            assert reschedule.preferred_date == cutoff
+            headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
+            rows = client.get("/api/v1/reschedule-requests", headers=headers).json()
+            row = next(row for row in rows if row["appointment_id"] == str(appointment.id))
+            assert row["minimum_date"] == reschedule_cutoff(reschedule.created_at).isoformat()
+            approved = client.post(f"/api/v1/reschedule-requests/{row['id']}/approve", headers=headers, json={
+                "scheduled_date": row["preferred_date"], "expected_appointment_version": row["appointment_version"],
+            })
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["scheduled_date"] == cutoff.isoformat()
+            job = db.scalar(select(NotificationJob).where(NotificationJob.revision_id == uuid.UUID(approved.json()["id"])))
+
+            @contextmanager
+            def transaction():
+                yield db
+                db.commit()
+
+            deliveries = []
+
+            def deliver(group, message, *, retry_key):
+                deliveries.append((group, message, retry_key))
+                return ProviderResult(accepted=True)
+
+            settings = get_settings().model_copy(update={
+                "notifications_enabled": True,
+                "notification_kill_switch": False,
+                "line_destination_allowlist": "reschedule-hospital",
+            })
+            monkeypatch.setattr(worker, "SessionLocal", SimpleNamespace(begin=transaction))
+            assert worker._send_job(job.id, settings, SimpleNamespace(push=deliver))
+            assert job.status == NotificationStatus.ACCEPTED
+            assert deliveries[0][0] == "reschedule-hospital"
+            confirm = send(client, {
+                "webhookEventId": "reschedule-new-date-confirmed",
+                "type": "postback",
+                "source": {"type": "group", "groupId": deliveries[0][0]},
+                "postback": {"data": job.payload["actions"]["confirm"]},
+            })
+            assert confirm["actions"][0]["result"] == "CONFIRMED"
+            assert appointment.status == AppointmentStatus.CONFIRMED
     finally:
         app.dependency_overrides.clear()

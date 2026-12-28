@@ -49,11 +49,11 @@ def parse_line_question(text: str) -> LineQuestionIntent:
 
 
 class LineProvider(Protocol):
-    def push(self, destination_id: str, payload: dict[str, Any]) -> ProviderResult: ...
+    def push(self, destination_id: str, payload: dict[str, Any], *, retry_key: str | None = None) -> ProviderResult: ...
 
 
 class MockLineProvider:
-    def push(self, destination_id: str, payload: dict[str, Any]) -> ProviderResult:
+    def push(self, destination_id: str, payload: dict[str, Any], *, retry_key: str | None = None) -> ProviderResult:
         digest = hashlib.sha256(f"{destination_id}:{payload}".encode()).hexdigest()[:20]
         return ProviderResult(accepted=True, provider_message_id=f"mock-{digest}")
 
@@ -69,15 +69,22 @@ class LineMessagingApiProvider:
         self.access_token = settings.line_channel_access_token
         self.client = client or httpx.Client(timeout=10.0)
 
-    def push(self, destination_id: str, payload: dict[str, Any]) -> ProviderResult:
+    def push(self, destination_id: str, payload: dict[str, Any], *, retry_key: str | None = None) -> ProviderResult:
+        headers = {"Authorization": f"Bearer {self.access_token}"}
+        if retry_key:
+            headers["X-Line-Retry-Key"] = retry_key
         try:
             response = self.client.post(
                 self.endpoint,
-                headers={"Authorization": f"Bearer {self.access_token}"},
+                headers=headers,
                 json={"to": destination_id, "messages": [payload]},
             )
             if 200 <= response.status_code < 300:
                 return ProviderResult(accepted=True)
+            if response.status_code == 409 and retry_key:
+                accepted_id = response.headers.get("X-Line-Accepted-Request-Id")
+                if accepted_id:
+                    return ProviderResult(accepted=True, provider_message_id=accepted_id)
             return ProviderResult(False, error=f"LINE API HTTP {response.status_code}: {response.text[:300]}")
         except httpx.HTTPError as exc:
             return ProviderResult(False, error=f"LINE API request failed: {type(exc).__name__}: {exc}")
