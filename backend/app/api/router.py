@@ -95,6 +95,7 @@ from app.services.appointments import (
     capture_reschedule_date,
     confirm_appointment,
     request_reschedule,
+    reschedule_cutoff,
     technician_date_change,
 )
 from app.services.audit import record_audit
@@ -106,7 +107,7 @@ from app.services.drafts import (
     match_hospital_draft,
 )
 from app.services.google_sync import SyncError, process_hospital_submission, process_outbound_event
-from app.services.intake import create_text_intake, parse_excel, parse_thai_date
+from app.services.intake import create_text_intake, parse_excel
 from app.services.matching import match_equipment, match_hospitals, normalize_name, recommend_slots
 from app.services.message_templates import (
     MESSAGE_TEMPLATE_DEFINITIONS,
@@ -871,11 +872,11 @@ def update_notification_message(
     db: Db,
     admin: AdminUser,
 ) -> NotificationJobView:
-    job = db.get(NotificationJob, job_id)
+    job = db.scalar(lock_query(select(NotificationJob).where(NotificationJob.id == job_id), NotificationJob, db))
     if not job:
         raise HTTPException(status_code=404, detail="ไม่พบงานแจ้งเตือน")
-    if job.status in {NotificationStatus.ACCEPTED, NotificationStatus.SENDING}:
-        raise HTTPException(status_code=409, detail="แก้ข้อความไม่ได้เพราะงานถูกส่งไปแล้ว")
+    if job.first_push_at or job.status in {NotificationStatus.ACCEPTED, NotificationStatus.SENDING}:
+        raise HTTPException(status_code=409, detail="แก้ข้อความไม่ได้เมื่อเริ่มส่งงานแล้ว")
     old_message = notification_message_text(job.kind, job.payload)
     job.payload = {**job.payload, "custom_message": request.message_text.strip()}
     record_audit(
@@ -1212,7 +1213,11 @@ def list_reschedule_requests(
         .order_by(RescheduleRequest.created_at.desc())
     )
     if pending_only:
-        query = query.where(RescheduleRequest.resolved_at.is_(None))
+        query = query.where(
+            RescheduleRequest.resolved_at.is_(None),
+            Appointment.status == AppointmentStatus.RESCHEDULE_REQUESTED,
+            RescheduleRequest.revision_id == Appointment.current_revision_id,
+        )
     return [
         RescheduleRequestView(
             id=item.id,
@@ -1222,6 +1227,7 @@ def list_reschedule_requests(
             hospital_name=hospital_name,
             equipment_name=equipment_name,
             current_date=revision.scheduled_date,
+            minimum_date=reschedule_cutoff(item.created_at),
             preferred_date=item.preferred_date,
             message=item.message,
             source_group_id=item.source_group_id,
@@ -1537,6 +1543,11 @@ async def line_webhook(
                 ))
                 action_results.append({"event_id": event_id, "result": "WELCOME_QUEUED"})
         elif event.get("type") == "postback":
+            hospital_mapping = db.scalar(select(LineGroupMapping).where(
+                LineGroupMapping.line_group_id == group_id,
+                LineGroupMapping.group_type == "HOSPITAL",
+                bool_filter(LineGroupMapping.active, True),
+            )) if group_id else None
             parameters = parse_qs(event.get("postback", {}).get("data", ""))
             action = parameters.get("action", [None])[0]
             token = parameters.get("token", [None])[0]
@@ -1545,18 +1556,19 @@ async def line_webhook(
             else:
                 try:
                     if action == "confirm":
-                        confirm_appointment(db, token, group_id)
+                        appointment = confirm_appointment(db, token, group_id)
                         db.add(NotificationJob(
                             idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
-                            payload={"text": render_message_template(db, "APPOINTMENT_CONFIRMED")},
+                            payload={"text": render_message_template(db, "APPOINTMENT_CONFIRMED"),
+                                     "hospital_id": str(appointment.hospital_id)},
                             status=NotificationStatus.PENDING,
                         ))
                         action_results.append({"event_id": event_id, "result": "CONFIRMED"})
                     elif action == "reschedule":
                         preferred_date_text = event.get("postback", {}).get("params", {}).get("date")
-                        request_reschedule(
+                        appointment = request_reschedule(
                             db,
                             token,
                             group_id,
@@ -1567,20 +1579,25 @@ async def line_webhook(
                             idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
-                            payload={"text": render_message_template(db, "RESCHEDULE_REQUESTED")},
+                            payload={"hospital_id": str(appointment.hospital_id), "text": (
+                                render_message_template(db, "RESCHEDULE_REQUESTED")
+                                + f"\nกรุณาพิมพ์ BA-{str(appointment.id)[:8].upper()} ตามด้วยวันที่สะดวก เช่น 20/12"
+                            )},
                             status=NotificationStatus.PENDING,
                         ))
                         action_results.append({"event_id": event_id, "result": "RESCHEDULE_REQUESTED"})
                     else:
                         action_results.append({"event_id": event_id, "result": "UNKNOWN_ACTION"})
-                except (AppointmentError, ValueError) as exc:
-                    db.add(NotificationJob(
-                        idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
-                        kind="LINE_TEXT_REPLY",
-                        destination_id=group_id,
-                        payload={"text": f"ไม่สามารถดำเนินการได้: {exc} กรุณาติดต่อเจ้าหน้าที่ครับ"},
-                        status=NotificationStatus.PENDING,
-                    ))
+                except ValueError as exc:
+                    if hospital_mapping and hospital_mapping.hospital_id:
+                        db.add(NotificationJob(
+                            idempotency_key=f"LINE_POSTBACK_REPLY:{event_id}",
+                            kind="LINE_TEXT_REPLY",
+                            destination_id=group_id,
+                            payload={"text": f"ไม่สามารถดำเนินการได้: {exc} กรุณาติดต่อเจ้าหน้าที่ครับ",
+                                     "hospital_id": str(hospital_mapping.hospital_id)},
+                            status=NotificationStatus.PENDING,
+                        ))
                     action_results.append({"event_id": event_id, "result": f"REJECTED: {exc}"})
         elif event.get("type") == "message" and event.get("message", {}).get("type") == "text":
             mapping = db.scalar(select(LineGroupMapping).where(
@@ -1593,7 +1610,6 @@ async def line_webhook(
                 if event.get("timestamp")
                 else datetime.now(UTC)
             )
-            proposed_reschedule_date, _ = parse_thai_date(message_text, message_received_at)
             intent = parse_line_question(message_text)
             if not mapping:
                 action_results.append({"event_id": event_id, "result": "UNAUTHORIZED_GROUP"})
@@ -1607,12 +1623,12 @@ async def line_webhook(
                 action_results.append({"event_id": event_id, "result": f"TECHNICIAN_INTAKE_{intake.state.value}"})
             elif mapping.group_type != "HOSPITAL" or not mapping.hospital_id:
                 action_results.append({"event_id": event_id, "result": "UNAUTHORIZED_GROUP"})
-            elif proposed_reschedule_date is not None:
+            elif intent == LineQuestionIntent.UNKNOWN or message_text.lstrip().upper().startswith("BA-"):
                 try:
                     captured = capture_reschedule_date(
                         db,
                         group_id,
-                        proposed_reschedule_date,
+                        mapping.hospital_id,
                         message_text,
                         message_received_at,
                     )
@@ -1624,8 +1640,9 @@ async def line_webhook(
                             kind="LINE_TEXT_REPLY",
                             destination_id=group_id,
                             payload={
+                                "hospital_id": str(mapping.hospital_id),
                                 "text": (
-                                    f"ระบบได้รับวันที่เสนอใหม่ {format_thai_short_date(proposed_reschedule_date)} แล้ว "
+                                    f"ระบบได้รับวันที่เสนอใหม่ {format_thai_short_date(captured.preferred_date)} แล้ว "
                                     "และส่งให้ผู้ดูแลตรวจสอบก่อนยืนยันนัดหมายครับ"
                                 )
                             },
@@ -1637,14 +1654,16 @@ async def line_webhook(
                         idempotency_key=f"LINE_RESCHEDULE_DATE:{event_id}",
                         kind="LINE_TEXT_REPLY",
                         destination_id=group_id,
-                        payload={"text": f"ไม่สามารถรับวันที่เสนอใหม่ได้: {exc} กรุณาส่งวันที่ใหม่ครับ"},
+                        payload={"text": f"ไม่สามารถรับวันที่เสนอใหม่ได้: {exc} กรุณาส่งวันที่ใหม่ครับ",
+                                 "hospital_id": str(mapping.hospital_id)},
                         status=NotificationStatus.PENDING,
                     ))
                     action_results.append({"event_id": event_id, "result": f"RESCHEDULE_DATE_REJECTED: {exc}"})
             elif intent == LineQuestionIntent.HELP:
                 db.add(NotificationJob(
                     idempotency_key=f"LINE_QA:{event_id}", kind="LINE_TEXT_REPLY", destination_id=group_id,
-                    payload={"text": "เมนูช่วยเหลือ: พิมพ์ ‘ขอนัดหมาย’ เพื่อดูนัดหมายของโรงพยาบาล หรือกดปุ่มในข้อความแจ้งนัดเพื่อยืนยัน/ขอเลื่อนนัด"},
+                    payload={"text": "เมนูช่วยเหลือ: พิมพ์ ‘ขอนัดหมาย’ เพื่อดูนัดหมายของโรงพยาบาล หรือกดปุ่มในข้อความแจ้งนัดเพื่อยืนยัน/ขอเลื่อนนัด",
+                             "hospital_id": str(mapping.hospital_id)},
                     status=NotificationStatus.PENDING,
                 ))
                 action_results.append({"event_id": event_id, "result": "HELP_QUEUED"})
@@ -1667,7 +1686,7 @@ async def line_webhook(
                     reply = "ยังไม่พบนัดหมายของโรงพยาบาลในระบบ กรุณาติดต่อผู้ประสานงานเพื่อให้ Admin ตรวจสอบ"
                 db.add(NotificationJob(
                     idempotency_key=f"LINE_QA:{event_id}", kind="LINE_TEXT_REPLY", destination_id=group_id,
-                    payload={"text": reply}, status=NotificationStatus.PENDING,
+                    payload={"text": reply, "hospital_id": str(mapping.hospital_id)}, status=NotificationStatus.PENDING,
                 ))
                 action_results.append({"event_id": event_id, "result": "APPOINTMENTS_QUEUED"})
             else:

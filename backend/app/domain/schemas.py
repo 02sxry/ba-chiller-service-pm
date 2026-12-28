@@ -265,6 +265,7 @@ class RescheduleRequestView(BaseModel):
     hospital_name: str
     equipment_name: str
     current_date: date
+    minimum_date: date
     preferred_date: date | None
     message: str | None
     source_group_id: str
