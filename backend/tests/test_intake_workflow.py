@@ -298,7 +298,10 @@ def test_hospital_message_captures_reschedule_date_but_keeps_admin_approval(db, 
             assert "ย้อนหลังเกิน 30 วัน" in rejected["actions"][0]["result"]
             assert reschedule.preferred_date == cutoff
             headers = {"Authorization": f"Bearer {create_access_token(admin)}"}
-            rows = client.get("/api/v1/reschedule-requests", headers=headers).json()
+            missing_year = client.get("/api/v1/reschedule-requests?plan_year=2038", headers=headers)
+            assert missing_year.status_code == 200
+            assert missing_year.json() == []
+            rows = client.get("/api/v1/reschedule-requests?plan_year=2026", headers=headers).json()
             row = next(row for row in rows if row["appointment_id"] == str(appointment.id))
             assert row["minimum_date"] == reschedule_cutoff(reschedule.created_at).isoformat()
             approved = client.post(f"/api/v1/reschedule-requests/{row['id']}/approve", headers=headers, json={

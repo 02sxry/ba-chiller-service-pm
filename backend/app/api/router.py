@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated
 from urllib.parse import parse_qs
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from sqlalchemy import func, or_, select, text
@@ -845,10 +846,15 @@ def list_notification_jobs(
     db: Db,
     _: AdminUser,
     limit: int = Query(default=100, ge=1, le=500),
+    issues_only: bool = False,
+    appointment_id: uuid.UUID | None = None,
 ) -> list[NotificationJobView]:
-    jobs = list(db.scalars(
-        select(NotificationJob).order_by(NotificationJob.created_at.desc()).limit(limit)
-    ).all())
+    query = select(NotificationJob)
+    if issues_only:
+        query = query.where(NotificationJob.status.in_([NotificationStatus.FAILED, NotificationStatus.REVIEW_REQUIRED]))
+    if appointment_id is not None:
+        query = query.where(NotificationJob.appointment_id == appointment_id)
+    jobs = db.scalars(query.order_by(NotificationJob.created_at.desc()).limit(limit)).all()
     return [NotificationJobView.model_validate({
         "id": job.id,
         "kind": job.kind,
@@ -1203,6 +1209,7 @@ def list_reschedule_requests(
     db: Db,
     _: CurrentUser,
     pending_only: bool = True,
+    plan_year: int | None = None,
 ) -> list[RescheduleRequestView]:
     query = (
         select(RescheduleRequest, Appointment, AppointmentRevision, Hospital.hospital_name, Equipment.equipment_name)
@@ -1218,6 +1225,8 @@ def list_reschedule_requests(
             Appointment.status == AppointmentStatus.RESCHEDULE_REQUESTED,
             RescheduleRequest.revision_id == Appointment.current_revision_id,
         )
+    if plan_year is not None:
+        query = query.join(PMSlot, PMSlot.id == Appointment.pm_slot_id).where(PMSlot.plan_year == plan_year)
     return [
         RescheduleRequestView(
             id=item.id,
@@ -1698,7 +1707,7 @@ async def line_webhook(
 
 @router.get("/dashboard", response_model=DashboardMetrics, tags=["reports"])
 def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: datetime.now().year)) -> DashboardMetrics:
-    today = datetime.now(UTC).date()
+    today = datetime.now(ZoneInfo("Asia/Bangkok")).date()
     total_pm_slots = db.scalar(select(func.count()).select_from(PMSlot).where(PMSlot.plan_year == year, bool_filter(PMSlot.active, True))) or 0
     appointments = list(db.scalars(
         select(Appointment).join(PMSlot).where(PMSlot.plan_year == year)
@@ -1787,7 +1796,10 @@ def dashboard(db: Db, _: CurrentUser, year: int = Query(default_factory=lambda: 
         reschedule_requests=sum(item.status == AppointmentStatus.RESCHEDULE_REQUESTED for item in appointments),
         unscheduled_slots=max(total_pm_slots - len([item for item in appointments if item.status != AppointmentStatus.CANCELLED]), 0),
         upcoming_appointments=sum(bool(revision and revision.scheduled_date >= today) for revision in current_revisions),
-        past_due_unconfirmed=sum(bool(revision and revision.scheduled_date < today and not item.confirmed_revision_id) for item, revision in zip(appointments, current_revisions, strict=True)),
+        past_due_unconfirmed=sum(
+            bool(revision and revision.scheduled_date < today and item.status == AppointmentStatus.PENDING_CONFIRMATION)
+            for item, revision in zip(appointments, current_revisions, strict=True)
+        ),
         unscheduled_backlog=db.scalar(
             select(func.count())
             .select_from(PMSlot)

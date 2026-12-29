@@ -104,6 +104,8 @@ select, .secondary { height: 39px; border: 1px solid #cfdbe4; border-radius: 9px
 .panel h2 { margin: 3px 0 0; font-size: 18px; color: #1c3044; }
 .text-button { border: 0; background: transparent; color: #23857d; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; }
 .queue-list > div { display: grid; grid-template-columns: 39px 1fr auto; align-items: center; gap: 13px; padding: 12px 0; border-top: 1px solid #edf1f4; }
+.queue-link { display: grid; grid-template-columns: 39px minmax(0, 1fr) auto 18px; align-items: center; gap: 13px; padding: 12px 8px; border-top: 1px solid #edf1f4; text-decoration: none; color: #21394d; }
+.queue-link:hover, .queue-link:focus-visible { background: #eef8f6; color: #105f58; border-radius: 8px; }
 .queue-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; }.queue-icon svg { width: 17px; }.queue-icon.red { color: #c84d4d; background: #fde8e8; }.queue-icon.amber { color: #bd7414; background: #fff0da; }.queue-icon.blue { color: #397bad; background: #e5f1f9; }
 .queue-list p { display: grid; gap: 2px; margin: 0; }.queue-list strong { font-size: 13px; }.queue-list small { color: #8593a2; }.queue-list b { font-family: Manrope; font-size: 18px; }
 .health-row { min-height: 47px; border-top: 1px solid #edf1f4; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }.health-row span { display: flex; align-items: center; gap: 10px; }.health-row em { color: #758698; font-style: normal; font-size: 11px; }

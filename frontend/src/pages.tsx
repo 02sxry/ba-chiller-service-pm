@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, CalendarCheck2, CircleCheckBig, Clock3, Layers3, RefreshCcw, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, type Metrics } from './lib/api'
 import { getBangkokDate } from './lib/date'
 
@@ -102,7 +103,8 @@ function MonthlyAppointmentPlans({ groups }: { groups: Metrics['monthly_appointm
 }
 
 export function Dashboard() {
-  const currentYear = getBangkokDate().year
+  const today = getBangkokDate()
+  const currentYear = today.year
   const buddhistYear = currentYear + 543
   const [year, setYear] = useState(() => getBangkokDate().year)
   const query = useQuery({
@@ -110,7 +112,33 @@ export function Dashboard() {
     queryFn: () => api<Metrics>(`/dashboard?year=${year}`),
   })
   const health = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/health') })
+  const user = useQuery({ queryKey: ['current-user'], queryFn: () => api<{ role: string }>('/auth/me') })
   const data = query.data
+  const tasks = [
+    {
+      title: `รอบ PM เดือน${FULL_MONTHS[today.month - 1]}ที่ยังไม่มีวันนัด`,
+      count: (year === currentYear ? data?.monthly_appointment_plans.find((group) => group.month === today.month)?.appointments : undefined)
+        ?.filter((item) => item.status === 'UNSCHEDULED').length ?? 0,
+      to: `/slots?unscheduled=1&year=${currentYear}&month=${today.month}`,
+      icon: Wrench, tone: 'blue', scope: 'ปีปัจจุบัน', visible: year === currentYear,
+    },
+    {
+      title: 'นัดที่เลยวันแล้วยังรอยืนยัน', count: data?.past_due_unconfirmed ?? 0,
+      to: `/calendar?overdue=1&year=${year}`, icon: Clock3, tone: 'amber', scope: 'ปีแผนที่เลือก', visible: true,
+    },
+    {
+      title: 'คำขอเลื่อนนัดรออนุมัติ', count: data?.reschedule_requests ?? 0,
+      to: `/reschedules?year=${year}`, icon: CalendarCheck2, tone: 'amber', scope: 'ปีแผนที่เลือก', visible: user.data?.role === 'ADMIN',
+    },
+    {
+      title: 'ตารางจากช่างรออนุมัติ', count: data?.pending_approval ?? 0,
+      to: '/intakes?ready=1', icon: Layers3, tone: 'blue', scope: 'ทุกปี', visible: user.data?.role === 'ADMIN',
+    },
+    {
+      title: 'งาน LINE ส่งไม่สำเร็จหรือรอตรวจสอบ', count: data?.failed_notifications ?? 0,
+      to: '/notifications?issues=1', icon: AlertTriangle, tone: 'red', scope: 'ทุกปี', visible: user.data?.role === 'ADMIN',
+    },
+  ].filter((task) => task.visible)
   const integrationStatus = (name: string) => health.data?.integrations[name] ?? 'กำลังตรวจสอบ'
   const integrationTone = (value: string) => value === 'configured' || value === 'enabled' ? 'ok' : value === 'mock' ? 'mock' : 'off'
   return (
@@ -129,18 +157,18 @@ export function Dashboard() {
         <MetricCard title="รอการยืนยัน" value={data?.pending_confirmation ?? 0} note="ส่งข้อเสนอแล้ว" tone="amber" icon={Clock3} />
         <MetricCard title="ยังไม่ได้นัด" value={data?.unscheduled_slots ?? 0} note="PM Slot ไม่มีนัดปัจจุบัน" tone="blue" icon={CalendarCheck2} />
       </section>
-      <article className="panel chart-panel">
-        <div className="panel-header"><div><span className="panel-kicker">MONTHLY PM PLAN</span><h2>จำนวนเครื่องตามแผน PM รายเดือน</h2><p>นับจากรอบ PM ในแผนของปีที่เลือก แยกตามชื่ออุปกรณ์ ไม่จำเป็นต้องมีวันนัดแล้ว</p></div><RecordCount total={data?.monthly_equipment_appointments.reduce((sum, item) => sum + item.total, 0)} label="เครื่อง-เดือน" fetching={query.isFetching} /></div>
-        <MonthlyEquipmentChart series={data?.monthly_equipment_appointments ?? []} />
-        <MonthlyAppointmentPlans groups={data?.monthly_appointment_plans ?? []} />
-      </article>
       <section className="dashboard-columns">
         <article className="panel">
-          <div className="panel-header"><div><span className="panel-kicker">งานที่ต้องติดตาม</span><h2>คิวปฏิบัติการ</h2></div><button className="text-button">ดูทั้งหมด <ArrowUpRight size={15} /></button></div>
+          <div className="panel-header"><h2>งานค้าง</h2></div>
           <div className="queue-list">
-            <div><span className="queue-icon red"><AlertTriangle /></span><p><strong>คำขอเลื่อนนัด</strong><small>รอ Admin ตรวจสอบและเสนอวันใหม่</small></p><b>{data?.reschedule_requests ?? 0}</b></div>
-            <div><span className="queue-icon amber"><Clock3 /></span><p><strong>รออนุมัติจาก Admin</strong><small>ตารางจากช่างที่จับคู่ข้อมูลแล้ว</small></p><b>{data?.pending_approval ?? 0}</b></div>
-            <div><span className="queue-icon blue"><Wrench /></span><p><strong>รอบ PM ค้างนัด</strong><small>เดือนตามแผนผ่านแล้วและยังไม่มีนัด</small></p><b>{data?.unscheduled_backlog ?? 0}</b></div>
+            {tasks.map(({ title, to, count, icon: Icon, tone, scope }) => (
+              <Link className="queue-link" key={to} to={to}>
+                <span className={`queue-icon ${tone}`}><Icon aria-hidden="true" /></span>
+                <p><strong>{title}</strong><small>{scope}</small></p>
+                <b>{data ? count.toLocaleString('th-TH') : '—'}</b>
+                <ArrowUpRight size={16} aria-hidden="true" />
+              </Link>
+            ))}
           </div>
         </article>
         <article className="panel health-panel">
@@ -149,6 +177,11 @@ export function Dashboard() {
           <div className="health-row"><span><i className={(data?.failed_notifications ?? 0) > 0 ? 'status-dot error' : 'status-dot ok'} /> Notification jobs</span><em>{data?.failed_notifications ?? 0} ผิดพลาด</em></div>
         </article>
       </section>
+      <article className="panel chart-panel">
+        <div className="panel-header"><div><span className="panel-kicker">MONTHLY PM PLAN</span><h2>จำนวนเครื่องตามแผน PM รายเดือน</h2><p>นับจากรอบ PM ในแผนของปีที่เลือก แยกตามชื่ออุปกรณ์ ไม่จำเป็นต้องมีวันนัดแล้ว</p></div><RecordCount total={data?.monthly_equipment_appointments.reduce((sum, item) => sum + item.total, 0)} label="เครื่อง-เดือน" fetching={query.isFetching} /></div>
+        <MonthlyEquipmentChart series={data?.monthly_equipment_appointments ?? []} />
+        <MonthlyAppointmentPlans groups={data?.monthly_appointment_plans ?? []} />
+      </article>
       <div className="scope-note"><CalendarCheck2 size={18} /><span><strong>ความหมายของ “ยืนยันแล้ว”</strong> โรงพยาบาลยอมรับวันนัดล่วงหน้า ระบบไม่ถือว่าเป็นหลักฐานว่างาน PM ดำเนินการเสร็จแล้ว</span></div>
     </>
   )
@@ -1026,6 +1059,8 @@ type Slot = {
 };
 
 export function SlotsPage() {
+  const [params] = useSearchParams()
+  const unscheduledOnly = params.get('unscheduled') === '1'
   const slots = useQuery({
     queryKey: ["slots"],
     queryFn: () => api<Slot[]>("/slots"),
@@ -1044,8 +1079,17 @@ export function SlotsPage() {
   const [equipmentId, setEquipmentId] = useState("");
   const [hospitalId, setHospitalId] = useState("");
   const [model, setModel] = useState("");
-  const [year, setYear] = useState("");
-  const [month, setMonth] = useState("");
+  const [year, setYear] = useState(() => params.get('year') ?? '');
+  const [month, setMonth] = useState(() => params.get('month') ?? '');
+  const plans = useQuery({
+    queryKey: ['dashboard', Number(year)],
+    queryFn: () => api<Metrics>(`/dashboard?year=${Number(year)}`),
+    enabled: unscheduledOnly && Boolean(year),
+  })
+  const unscheduledIds = useMemo(() => new Set(plans.data?.monthly_appointment_plans.flatMap(
+    (group) => group.appointments.filter((item) => item.status === 'UNSCHEDULED').map((item) => item.pm_slot_id),
+  )), [plans.data])
+  const user = useQuery({ queryKey: ['current-user'], queryFn: () => api<{ role: string }>('/auth/me') })
   const monthNames = [
     "มกราคม",
     "กุมภาพันธ์",
@@ -1080,6 +1124,7 @@ export function SlotsPage() {
     () => slots.data?.filter((slot) => {
       const item = equipmentById.get(slot.equipment_id);
       return (
+        (!unscheduledOnly || unscheduledIds.has(slot.id)) &&
         (!equipmentId || slot.equipment_id === equipmentId) &&
         (!hospitalId || item?.hospital_id === hospitalId) &&
         (!model || item?.model === model) &&
@@ -1087,7 +1132,7 @@ export function SlotsPage() {
         (!month || slot.planned_month === Number(month))
       );
     }) ?? [],
-    [slots.data, equipmentById, equipmentId, hospitalId, model, year, month],
+    [slots.data, equipmentById, equipmentId, hospitalId, model, year, month, unscheduledOnly, unscheduledIds],
   );
   const models = useMemo(
     () => [...new Set(
@@ -1110,6 +1155,7 @@ export function SlotsPage() {
           <p className="eyebrow">PM SLOTS</p>
           <h1>รอบ PM</h1>
           <p>รอบที่สร้างจาก PM Plan และเชื่อมต่อกับอุปกรณ์จริง</p>
+          {unscheduledOnly && <p>เฉพาะรอบที่ยังไม่มีวันนัด · <Link to="/slots" onClick={() => { setYear(''); setMonth('') }}>ดูรอบทั้งหมด</Link></p>}
         </div>
         <div className="heading-actions">
           <button
@@ -1120,15 +1166,16 @@ export function SlotsPage() {
               void slots.refetch();
               void equipment.refetch();
               void hospitals.refetch();
+              if (unscheduledOnly && year) void plans.refetch();
             }}
           >
             <RefreshCcw size={16} /> อัปเดตรายการ
           </button>
         </div>
       </section>
-      {(slots.error || equipment.error || hospitals.error) && (
+      {(slots.error || equipment.error || hospitals.error || plans.error) && (
         <div className="login-error" role="alert">
-          {(slots.error || equipment.error || hospitals.error)?.message}
+          {(slots.error || equipment.error || hospitals.error || plans.error)?.message}
         </div>
       )}
       <section className="panel">
@@ -1192,7 +1239,7 @@ export function SlotsPage() {
               value={year}
               onChange={(event) => setYear(event.target.value)}
             >
-              <option value="">ทั้งหมด</option>
+              {!unscheduledOnly && <option value="">ทั้งหมด</option>}
               {years.map((item) => (
                 <option value={item} key={item}>
                   {item + 543}
@@ -1229,11 +1276,13 @@ export function SlotsPage() {
                     · ปี {slot.plan_year + 543} · เดือน {slot.planned_month}
                   </small>
                 </p>
-                <i className="active-state">สร้างแล้ว</i>
+                <i className="active-state">{unscheduledOnly ? 'รอวันนัด' : 'สร้างแล้ว'}</i>
+                {unscheduledOnly && user.data?.role === 'ADMIN' && <Link to="/intakes">ตรวจตารางจากช่าง</Link>}
               </div>
             );
           })}
-          {visible.length === 0 && (
+          {unscheduledOnly && plans.isLoading && <div className="empty-state">กำลังโหลดรอบที่ยังไม่มีวันนัด…</div>}
+          {visible.length === 0 && !(unscheduledOnly && (plans.isLoading || plans.isError)) && (
             <div className="empty-state">ยังไม่มี PM Slot ตามตัวกรอง</div>
           )}
         </div>
@@ -1281,7 +1330,12 @@ type RescheduleRequestRecord = {
 
 export function RescheduleRequestsPage() {
   const client = useQueryClient()
-  const query = useQuery({ queryKey: ['reschedule-requests'], queryFn: () => api<RescheduleRequestRecord[]>('/reschedule-requests') })
+  const [params] = useSearchParams()
+  const year = params.get('year')
+  const query = useQuery({
+    queryKey: ['reschedule-requests', year],
+    queryFn: () => api<RescheduleRequestRecord[]>(year ? `/reschedule-requests?plan_year=${encodeURIComponent(year)}` : '/reschedule-requests'),
+  })
   const [selected, setSelected] = useState<RescheduleRequestRecord | null>(null)
   const [scheduledDate, setScheduledDate] = useState('')
   const [reason, setReason] = useState('')
@@ -1312,7 +1366,7 @@ export function RescheduleRequestsPage() {
     : ''
 
   return <>
-    <section className="page-heading"><div><p className="eyebrow">RESCHEDULE APPROVAL</p><h1>คำขอเลื่อนนัด</h1><p>ตรวจวันเดิมและวันที่โรงพยาบาลเสนอ ก่อนอนุมัติส่งวันใหม่กลับไปยืนยันอีกครั้ง</p></div></section>
+    <section className="page-heading"><div><p className="eyebrow">RESCHEDULE APPROVAL</p><h1>คำขอเลื่อนนัด</h1><p>ตรวจวันเดิมและวันที่โรงพยาบาลเสนอ ก่อนอนุมัติส่งวันใหม่กลับไปยืนยันอีกครั้ง</p>{year && <p>ปีแผน {Number(year) + 543} · <Link to="/reschedules">ดูทุกปี</Link></p>}</div></section>
     <section className={selected ? 'workspace-grid' : undefined}>
       <article className="panel">
         <div className="panel-header"><h2>รายการรออนุมัติ</h2><RecordCount total={query.data?.length} label="คำขอ" fetching={query.isFetching} /></div>
@@ -1359,6 +1413,10 @@ export function AppointmentsPage({
   status?: string;
 }) {
   const client = useQueryClient()
+  const [params] = useSearchParams()
+  const overdueOnly = params.get('overdue') === '1'
+  const planYear = params.get('year')
+  const today = getBangkokDate().isoDate
   const me = useQuery({ queryKey: ['current-user'], queryFn: () => api<{ role: string }>('/auth/me') })
   const query = useQuery({
     queryKey: ["appointments", status],
@@ -1396,9 +1454,11 @@ export function AppointmentsPage({
         (!hospitalId || item.hospital_id === hospitalId) &&
         (!month || item.scheduled_date.startsWith(month)) &&
         (!statusFilter || item.status === statusFilter) &&
+        (!planYear || item.plan_year === Number(planYear)) &&
+        (!overdueOnly || (item.status === 'PENDING_CONFIRMATION' && item.scheduled_date < today)) &&
         (!search || [item.reference, item.hospital_name, item.equipment_name, item.equipment_model, item.serial_number, item.room_location].some((value) => value?.toLocaleLowerCase('th-TH').includes(search.toLocaleLowerCase('th-TH')))),
     ) ?? [],
-    [query.data, equipmentId, hospitalId, month, search, showArchive, statusFilter],
+    [query.data, equipmentId, hospitalId, month, search, showArchive, statusFilter, planYear, overdueOnly, today],
   );
   const monthOptions = useMemo(() => [...new Set(query.data?.map((item) => item.scheduled_date.slice(0, 7)) ?? [])].sort(), [query.data])
   const agenda = useMemo(() => visible.reduce<Record<string, AppointmentSummary[]>>((groups, item) => {
@@ -1414,8 +1474,9 @@ export function AppointmentsPage({
           <p className="eyebrow">APPOINTMENT OPERATIONS</p>
           <h1>{title}</h1>
           <p>เลือกดูเฉพาะโรงพยาบาลหรือเครื่องที่ต้องการได้ นัดที่ยกเลิกจะอยู่ใน Archive</p>
+          {overdueOnly && <p>เฉพาะนัดที่เลยวันแล้วยังรอยืนยัน · <Link to="/calendar">ดูนัดทั้งหมด</Link></p>}
         </div>
-        <button className="secondary" type="button" onClick={() => setShowArchive((value) => !value)}>{showArchive ? 'กลับไปรายการใช้งาน' : 'ดู Archive นัดหมาย'}</button>
+        {!overdueOnly && <button className="secondary" type="button" onClick={() => setShowArchive((value) => !value)}>{showArchive ? 'กลับไปรายการใช้งาน' : 'ดู Archive นัดหมาย'}</button>}
       </section>
       <article className="panel table-panel">
         <div className="panel-header table-summary">
@@ -1474,7 +1535,9 @@ export function AppointmentsPage({
             {items.map((item) => <div className="agenda-row" key={item.id}>
               <time><strong>{new Date(`${item.scheduled_date}T00:00:00`).toLocaleDateString('th-TH', { day: '2-digit' })}</strong><span>{new Date(`${item.scheduled_date}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'short' })}</span></time>
               <div><strong>{item.hospital_name}</strong><span>{item.equipment_name}{item.equipment_model ? ` · รุ่น ${item.equipment_model}` : ''}</span><small>{item.serial_number ? `S/N ${item.serial_number}` : 'ไม่ระบุ S/N'}{item.room_location ? ` · ${item.room_location}` : ''}</small></div>
-              <div className="agenda-meta"><span className={`status-pill ${item.status.toLowerCase()}`}>{statusThai[item.status] ?? item.status}</span><small>{item.reference} · Revision #{item.revision_number}</small></div>
+              <div className="agenda-meta"><span className={`status-pill ${item.status.toLowerCase()}`}>{statusThai[item.status] ?? item.status}</span><small>{item.reference} · Revision #{item.revision_number}</small>
+                {overdueOnly && me.data?.role === 'ADMIN' && <Link to={`/notifications?appointment=${item.id}`}>ตรวจงานส่ง LINE ของนัดนี้</Link>}
+              </div>
               {me.data?.role === 'ADMIN' && <div className="agenda-action">{item.status === 'CANCELLED' ? <button className="text-button" type="button" onClick={() => window.confirm(`ลบนัด ${item.reference} ถาวรใช่หรือไม่`) && remove.mutate(item.id)}>ลบถาวร</button> : <button className="text-button" type="button" onClick={() => window.confirm(`ยกเลิกนัด ${item.reference} และเก็บเข้า Archive ใช่หรือไม่`) && archive.mutate(item.id)}>Archive</button>}</div>}
             </div>)}
           </section>)}
@@ -1519,6 +1582,7 @@ export function AppointmentsPage({
                         ยืนยันเดิม — Admin เปลี่ยนวัน
                       </small>
                     )}
+                    {overdueOnly && me.data?.role === 'ADMIN' && <small><Link to={`/notifications?appointment=${item.id}`}>ตรวจงานส่ง LINE ของนัดนี้</Link></small>}
                     {item.notification_warning && (
                       <small className="warning-text">แจ้งเตือนไม่สำเร็จ</small>
                     )}
@@ -1642,6 +1706,8 @@ function IntakeApprovalForm({ selection, onSuccess }: { selection: IntakeSelecti
 
 export function ApprovalQueuePage() {
   const client = useQueryClient()
+  const [params] = useSearchParams()
+  const readyOnly = params.get('ready') === '1'
   const query = useQuery({ queryKey: ['intakes'], queryFn: () => api<Intake[]>('/intakes') })
   const [selection, setSelection] = useState<IntakeSelection | null>(null)
   const [saved, setSaved] = useState(false)
@@ -1654,13 +1720,15 @@ export function ApprovalQueuePage() {
     },
   })
   const intakeRows = useMemo(
-    () => query.data?.flatMap((intake) =>
-      (intake.parsed_data.items ?? [intake.parsed_data]).map((item, index) => ({ intake, item, index })),
+    () => query.data?.filter((intake) => !readyOnly || intake.state === 'READY_FOR_APPROVAL').flatMap((intake) =>
+      (intake.parsed_data.items ?? [intake.parsed_data]).map((item, index) => ({ intake, item, index }))
+        .filter(({ item }) => !readyOnly || !item.appointment_id),
     ) ?? [],
-    [query.data],
+    [query.data, readyOnly],
   )
   return <>
     <section className="page-heading"><div><p className="eyebrow">ADMIN APPROVAL</p><h1>ตารางจากช่างและคิวอนุมัติ</h1><p>ตรวจชื่อโรงพยาบาล อุปกรณ์ และวันที่ก่อนอนุมัตินัด</p></div></section>
+    {readyOnly && <p>เฉพาะตารางที่พร้อมอนุมัติ · <Link to="/intakes">ดูตารางทั้งหมด</Link></p>}
     <section className={selection ? 'workspace-grid' : undefined}>
       <article className="panel">
         <div className="panel-header"><h2>รายการจากช่าง</h2><RecordCount total={query.data ? intakeRows.length : undefined} label="รายการ" fetching={query.isFetching} /></div>
@@ -1792,15 +1860,28 @@ export function MessageTemplatesPage() {
 
 export function NotificationJobsPage() {
   const client = useQueryClient()
-  const query = useQuery({ queryKey: ['notifications'], queryFn: () => api<NotificationJob[]>('/notifications'), refetchInterval: 5_000 })
+  const [params] = useSearchParams()
+  const issuesOnly = params.get('issues') === '1'
+  const appointment = params.get('appointment')
+  const filters = new URLSearchParams()
+  if (issuesOnly) filters.set('issues_only', 'true')
+  if (appointment) filters.set('appointment_id', appointment)
+  const query = useQuery({
+    queryKey: ['notifications', issuesOnly, appointment],
+    queryFn: () => api<NotificationJob[]>(`/notifications?${filters}`),
+    refetchInterval: 5_000,
+  })
   const retry = useMutation({
     mutationFn: (id: string) => api<NotificationJob>(`/notifications/${id}/retry`, { method: 'POST' }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['dashboard'] })
+      return client.invalidateQueries({ queryKey: ['notifications'] })
+    },
   })
   const [editing, setEditing] = useState<NotificationJob | null>(null)
   const [messageText, setMessageText] = useState('')
   const saveMessage = useMutation({ mutationFn: () => api<NotificationJob>(`/notifications/${editing?.id}/message`, { method: 'PATCH', body: JSON.stringify({ message_text: messageText }) }), onSuccess: () => { setEditing(null); setMessageText(''); client.invalidateQueries({ queryKey: ['notifications'] }) } })
-  return <><section className="page-heading"><div><p className="eyebrow">LINE OUTBOX</p><h1>งานส่ง LINE</h1><p>ตรวจและแก้ข้อความก่อนส่งจริง โดยปุ่มยืนยันนัดและขอเลื่อนนัดยังคงอยู่</p></div><button className="secondary" onClick={() => query.refetch()}><RefreshCcw size={16} /> ตรวจอีกครั้ง</button></section><section className={editing ? 'workspace-grid' : undefined}><article className="panel"><div className="panel-header"><h2>รายการส่งข้อความ</h2><RecordCount total={query.data?.length} label="งาน" fetching={query.isFetching} /></div>{query.isError && <div className="login-error">{query.error.message}</div>}<div className="data-list">{query.data?.map((job) => <div key={job.id}><span className="code-chip">{job.kind}</span><p><strong>{job.status}</strong><small>{job.message_text.replaceAll('\n', ' · ')}</small><small>{job.last_error || (job.provider_message_id ? `LINE รับงานแล้ว · ${job.provider_message_id}` : `พยายาม ${job.attempts} ครั้ง`)}</small></p><i className={job.status === 'ACCEPTED' ? 'active-state' : ''}>{new Date(job.created_at).toLocaleString('th-TH')}</i>{!['ACCEPTED', 'SENDING'].includes(job.status) && <button className="text-button" onClick={() => { setEditing(job); setMessageText(job.message_text) }}>แก้ข้อความ</button>}{['PENDING', 'FAILED', 'REVIEW_REQUIRED'].includes(job.status) && <button className="text-button" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>{job.status === 'PENDING' ? 'ส่งตอนนี้' : 'ส่งซ้ำ'}</button>}</div>)}{query.data?.length === 0 && <div className="empty-state">ยังไม่มีงานส่ง LINE</div>}</div>{retry.error && <div className="login-error">{retry.error.message}</div>}</article>{editing && <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); saveMessage.mutate() }}><h2>แก้ข้อความก่อนส่ง</h2><textarea rows={8} value={messageText} onChange={(event) => setMessageText(event.target.value)} maxLength={4000} required /><small>{messageText.length.toLocaleString('th-TH')} / 4,000 ตัวอักษร</small><div className="scope-note">ระบบจะเก็บปุ่มยืนยันนัดและขอเลื่อนนัดไว้ในข้อความ LINE</div>{saveMessage.error && <div className="login-error">{saveMessage.error.message}</div>}<button className="primary" disabled={!messageText.trim() || saveMessage.isPending}>บันทึกข้อความ</button><button className="secondary" type="button" onClick={() => setEditing(null)}>ยกเลิก</button></form>}</section></>
+  return <><section className="page-heading"><div><p className="eyebrow">LINE OUTBOX</p><h1>งานส่ง LINE</h1><p>ตรวจและแก้ข้อความก่อนส่งจริง โดยปุ่มยืนยันนัดและขอเลื่อนนัดยังคงอยู่</p>{(issuesOnly || appointment) && <p>{issuesOnly ? 'เฉพาะงานที่ส่งไม่สำเร็จหรือรอตรวจสอบ' : 'เฉพาะงานส่งของนัดนี้'} · <Link to="/notifications">ดูงานส่งทั้งหมด</Link></p>}</div><button className="secondary" onClick={() => query.refetch()}><RefreshCcw size={16} /> ตรวจอีกครั้ง</button></section><section className={editing ? 'workspace-grid' : undefined}><article className="panel"><div className="panel-header"><h2>รายการส่งข้อความ</h2><RecordCount total={query.data?.length} label="งาน" fetching={query.isFetching} /></div>{query.isError && <div className="login-error">{query.error.message}</div>}<div className="data-list">{query.data?.map((job) => <div key={job.id}><span className="code-chip">{job.kind}</span><p><strong>{job.status}</strong><small>{job.message_text.replaceAll('\n', ' · ')}</small><small>{job.last_error || (job.provider_message_id ? `LINE รับงานแล้ว · ${job.provider_message_id}` : `พยายาม ${job.attempts} ครั้ง`)}</small></p><i className={job.status === 'ACCEPTED' ? 'active-state' : ''}>{new Date(job.created_at).toLocaleString('th-TH')}</i>{!['ACCEPTED', 'SENDING'].includes(job.status) && <button className="text-button" onClick={() => { setEditing(job); setMessageText(job.message_text) }}>แก้ข้อความ</button>}{['PENDING', 'FAILED', 'REVIEW_REQUIRED'].includes(job.status) && <button className="text-button" onClick={() => retry.mutate(job.id)} disabled={retry.isPending}>{job.status === 'PENDING' ? 'ส่งตอนนี้' : 'ส่งซ้ำ'}</button>}</div>)}{query.data?.length === 0 && <div className="empty-state">{issuesOnly ? 'ไม่มีงานส่ง LINE ที่ต้องตรวจสอบ' : 'ยังไม่มีงานส่ง LINE'}</div>}</div>{retry.error && <div className="login-error">{retry.error.message}</div>}</article>{editing && <form className="panel form-panel" onSubmit={(event) => { event.preventDefault(); saveMessage.mutate() }}><h2>แก้ข้อความก่อนส่ง</h2><textarea rows={8} value={messageText} onChange={(event) => setMessageText(event.target.value)} maxLength={4000} required /><small>{messageText.length.toLocaleString('th-TH')} / 4,000 ตัวอักษร</small><div className="scope-note">ระบบจะเก็บปุ่มยืนยันนัดและขอเลื่อนนัดไว้ในข้อความ LINE</div>{saveMessage.error && <div className="login-error">{saveMessage.error.message}</div>}<button className="primary" disabled={!messageText.trim() || saveMessage.isPending}>บันทึกข้อความ</button><button className="secondary" type="button" onClick={() => setEditing(null)}>ยกเลิก</button></form>}</section></>
 }
 
 export function ReportsPage() {
